@@ -3,7 +3,7 @@
     <parent>
         <groupId>io.github.mmhelloworld</groupId>
         <artifactId>idris-jvm</artifactId>
-        <version>0.8.7-SNAPSHOT</version>
+        <version>0.8.7</version>
     </parent>
     <modelVersion>4.0.0</modelVersion>
 
@@ -134,14 +134,11 @@
                 <!-- rebuild rather than update: the unpacked class files carry their jar-entry
                      timestamps, which are older than the archive, so an in-place update would skip them -->
                 <jar destfile="${basedir}/../build/exec/idris2_app/idris2-classes.jar.tmp">
-                  <zipfileset src="${basedir}/../build/exec/idris2_app/idris2-classes.jar"
-                              excludes="io/github/mmhelloworld/idrisjvm/runtime/**,META-INF/MANIFEST.MF"/>
-                  <fileset dir="${basedir}/../build/exec/idris2_app"
-                           includes="io/github/mmhelloworld/idrisjvm/runtime/**"/>
+                  <zipfileset src="${basedir}/../build/exec/idris2_app/idris2-classes.jar" excludes="io/github/mmhelloworld/idrisjvm/runtime/**,META-INF/MANIFEST.MF" />
+                  <fileset dir="${basedir}/../build/exec/idris2_app" includes="io/github/mmhelloworld/idrisjvm/runtime/**" />
                 </jar>
-                <move file="${basedir}/../build/exec/idris2_app/idris2-classes.jar.tmp"
-                      tofile="${basedir}/../build/exec/idris2_app/idris2-classes.jar"/>
-                <delete file="${basedir}/../build/exec/idris2_app/idris2.jsa" quiet="true"/>
+                <move file="${basedir}/../build/exec/idris2_app/idris2-classes.jar.tmp" tofile="${basedir}/../build/exec/idris2_app/idris2-classes.jar" />
+                <delete file="${basedir}/../build/exec/idris2_app/idris2.jsa" quiet="true" />
               </target>
             </configuration>
           </execution>

@@ -4,6 +4,122 @@ This CHANGELOG describes the history of already-released versions.  Please see
 [CHANGELOG_NEXT](./CHANGELOG_NEXT.md) for changes merged into the main branch
 but not yet released.
 
+## v0.8.7
+### Compiler changes
+
+* Undefined names hit inside auto-implicit search no longer compute "did you
+  mean" suggestions. `Unify.postpone`'s `checkDefined` and
+  `Context.getSearchData` threw through `undefinedName`, which eagerly runs
+  the Levenshtein scan over every name in the context; both sites fire
+  inside search combinators that catch and discard the error, so the
+  candidate list was computed and thrown away on every stuck unification —
+  7.4% of a self-hosting typecheck. Those two sites now throw a plain
+  `UndefinedName`; user-facing misspelling suggestions are unchanged.
+
+* The evaluator's local-variable lookup (`evalLocal`) walks the environment
+  with an `Int` counter instead of matching `S idx` once per step. The
+  proof is erased, so the only runtime work was the `Nat` decrement, which
+  allocates per step on backends where `Nat` is boxed. On the JVM this was
+  the largest leaf in a self-hosting typecheck profile (`Long.valueOf`,
+  4.8% → 0.1% of samples), and the evaluator's inclusive trampoline time
+  drops from 15.5% to 8.6%. The change is neutral on Chez.
+
+### JVM backend changes
+
+* JVM FFI bindings are now driven from the package file. Two new `.ipkg`
+  fields name the Java classes to bind and, optionally, where to find them:
+
+  ```
+  jvmimports   = "java/util/ArrayList, java/util/HashMap"
+  jvmclasspath = "lib/commons-lang3.jar"
+  ```
+
+  `--build`, `--install` and `--typecheck` generate the bindings before
+  compiling, so `import Java.Util` just works with no extra command-line
+  flags. `--jvm-classpath` and `--jvm-ffi-import` are also accepted
+  alongside the package commands, so a build tool can pass the resolved
+  dependency classpath; the command line's classpath takes precedence over
+  `jvmclasspath`, and its imports are merged with `jvmimports`.
+  - Generated modules no longer land in the source tree. They are written
+    under `<build dir>/jvm-ffi/src` (only when their contents change),
+    compiled to TTCs under `<build dir>/jvm-ffi/ttc`, and that directory is
+    added to the import search path, so generated bindings resolve like
+    modules from an installed package and an unchanged binding is not
+    regenerated or recompiled on the next build.
+  - A package option the compiler rejects now fails the build instead of
+    reporting success.
+
+* Editing sessions generate the bindings too. An ide-mode or REPL session
+  that picks up the package file (`--find-ipkg`, or ide-mode's
+  `:load-file`) generates and registers the package's `jvmimports`
+  bindings just as a build does, so imports of generated modules resolve
+  in the IDE. Generation failures are not fatal there: a class that cannot
+  be reflected (typically because no classpath was passed) is reported as a
+  warning on stderr and the unresolved import reports itself, instead of
+  the session dying at startup. Bindings generated later in a long-lived
+  session are picked up without a restart.
+
+* Two FFI generator gaps found with the first non-JDK imports are fixed:
+  - A class whose simple name is an Idris reserved word (e.g.
+    `org.objectweb.asm.Type`) produced an unparseable binding. Such names
+    now get a trailing underscore throughout, so it is used as
+    `Type_.getObjectType`.
+  - A functional interface that was only referenced (e.g.
+    `java.lang.Iterable` from commons-lang3's `StringUtils`) was rendered
+    as a synonym naming a type that had no marker, arity or import of its
+    own. The types in the interface's single-abstract-method signature now
+    feed all three.
+
+* Opening a file for reading no longer creates its parent directory.
+  The runtime created the parent on every open, so each probe for a missing
+  source file (the compiler trying `<source dir>/Foo/Bar.idr` for an
+  imported module) left an empty `Foo/` directory behind in the project.
+  Parents are now created only for write, append and create opens.
+
+* Each group of mutually tail-recursive functions gets its own trampoline
+  loop. The shared `Runtime.tailRecFrame` loop drove every group's
+  dispatcher through a single `Function.apply` call site, which is
+  megamorphic and so never inlined, and it allocated a closure and did a
+  `ThreadLocal` lookup on every trampoline entry. The backend now generates
+  a `$tcLoop$<group>` method next to each dispatcher that calls it with a
+  direct `invokestatic`, and the frame pool takes a main-thread fast path.
+  In a self-hosting profile, trampoline plumbing drops from 4.9% to 1.2%
+  of samples and closure plumbing from 21.8% to 13.8%. `tailRecFrame` is
+  kept so previously generated code still runs.
+
+* Enumeration types are typed as `int` in function signatures. All-nullary
+  data types were already lowered to integer tags, and `Bool` was already
+  typed `int`, but every other enumeration (`Ordering`, `RigCount`, …) was
+  typed `Object`, boxing each result and unboxing it at every consumer.
+
+* The runtime's primitive conversions (`Conversion.toInt`, `toChar`,
+  `toBoolean`, `toFloat`, `toInteger`) use frequency-ordered `instanceof`
+  chains instead of pattern switches. On JDK 21 a pattern switch over
+  `Object` compiles to a method-handle-driven `typeSwitch` `invokedynamic`
+  costing about a third more per call than a plain class check;
+  `toInt` alone was 4% of a self-hosting typecheck profile.
+
+* Two miscompilations in constructor specialisation, both surfacing as
+  `NoSuchMethodError` in a self-hosted build, are fixed:
+  - A constructor-family interface declared its typed accessors keyed by
+    name only, so when two member shapes typed the same slot differently
+    only the first-seen descriptor was declared while each class
+    implemented its own. Accessors are now keyed by name and descriptor.
+  - The natural-constructor liveness fixpoint could converge with a
+    caller's rewrite decisions predating its callee's final inferred type,
+    so a function judged dead was still called. A bounded verification
+    phase now re-checks every live function against the converged state
+    and repeats until nothing changes.
+
+### Other changes
+
+* The build now refreshes the runtime classes inside the compiler's classes
+  jar. The jar was packed by the boot compiler from the runtime embedded in
+  the boot's assembler, so a freshly built compiler ran the boot release's
+  older runtime rather than the one built from the same sources.
+
+* The GitHub release workflow no longer replaces existing releases.
+
 ## v0.8.6
 ### Compiler changes
 

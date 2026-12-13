@@ -13,7 +13,7 @@ public final class Strings {
         int strLength = string.length();
         int start = Math.max(0, offset);
         int nonNegativeLength = Math.max(0, length);
-        int end = Math.min(strLength, start + nonNegativeLength);
+        int end = (int) Math.min(strLength, (long) start + nonNegativeLength);
         return start > strLength ? "" : string.substring(start, end);
     }
 

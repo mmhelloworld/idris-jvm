@@ -172,20 +172,20 @@ but not yet released.
   declared as `BigInteger` convert in both directions automatically.
   Idiomatic `Nat`-heavy code speeds up dramatically — a `Nat`
   microbenchmark (tail-recursive counting, naive `Nat` fib, a
-  big-Integer multiply chain) runs 3.2x faster end to end including JVM
+  big-Integer multiply chain) runs 3.2x faster end-to-end including JVM
   startup — and the self-hosted compiler builds the base library about
   10% faster than the 0.8.5 release.
 
 * The JVM backend now emits nullary data constructors as shared singletons
   (a `public static final INSTANCE` per generated class) instead of
-  allocating a fresh object at every use, and bakes the constructor id into
+  allocating a fresh object at every use, and bakes the constructor ID into
   `getConstructorId()` as a per-class constant instead of storing it as a
   field in every instance, shrinking constructor objects and their `<init>`
   signatures. Tail-recursion continuation constructors (`TcContinue_<arity>`,
   which reuse one name per arity with the tag selecting the continuation)
-  are renamed to per-tag classes to keep constructor ids per-class constants,
+  are renamed to per-tag classes to keep constructor IDs per-class constants,
   and the backend now fails at compile time if a constructor class is ever
-  reused with a different id. Allocation on the `matMul` JMH benchmark drops
+  reused with a different ID. Allocation on the `matMul` JMH benchmark drops
   by 19% B/op.
 
 * The JVM backend now compiles one- and two-case switches (booleans,

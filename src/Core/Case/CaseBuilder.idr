@@ -2,21 +2,17 @@ module Core.Case.CaseBuilder
 
 import Core.Case.CaseTree
 import Core.Case.Util
-import Core.Context
 import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Normalise
 import Core.Options
-import Core.TT
 import Core.Value
 
 import Idris.Pretty.Annotations
 
 import Data.DPair
-import Data.List
 import Data.List.Quantifiers
-import Data.SnocList
+import Data.SortedSet
 import Data.String
 import Data.Vect
 import Libraries.Data.IMaybe
@@ -24,11 +20,6 @@ import Libraries.Data.List.SizeOf
 import Libraries.Data.List.LengthMatch
 import Libraries.Data.List01
 import Libraries.Data.List01.Quantifiers
-import Libraries.Data.SortedSet
-import Libraries.Data.SnocList.SizeOf
-import Libraries.Data.SnocList.LengthMatch
-import Libraries.Data.SnocList.HasLength
-import Libraries.Data.SnocList.Extra
 
 import Decidable.Equality
 
@@ -351,9 +342,14 @@ clauseType phase (MkPatClause pvars (MkInfo arg _ ty :: rest) pid rhs)
              then Nothing
              else splitCon a xs
     getClauseType phase (PAs _ _ p) t = getClauseType phase p t
-    getClauseType phase l (Known r t) = if isErased r
-      then Nothing
-      else clauseType' l
+    getClauseType (CompileTime cr) l (Known r t)
+        = if isErased r && not (isErased cr)
+             then Nothing
+             else clauseType' l
+    getClauseType phase l (Known r t)
+        = if isErased r
+             then Nothing
+             else clauseType' l
     getClauseType phase l _ = clauseType' l
 
 partition : {a, as, vars : _} ->
@@ -377,16 +373,6 @@ data ConType : Type where
      CName : Name -> (tag : Int) -> ConType
      CDelay : ConType
      CConst : Constant -> ConType
-
-conTypeEq : (x, y : ConType) -> Maybe (x = y)
-conTypeEq (CName x tag) (CName x' tag')
-   = do Refl <- nameEq x x'
-        case decEq tag tag' of
-             Yes Refl => Just Refl
-             No contra => Nothing
-conTypeEq CDelay CDelay = Just Refl
-conTypeEq (CConst x) (CConst y) = (\xy => cong CConst xy) <$> constantEq x y
-conTypeEq _ _ = Nothing
 
 data Group : List Name -> -- pattern variables still to process
              Scoped where
@@ -845,6 +831,8 @@ sameType {ns} fc phase fn env (p :: xs)
     headEq (NPrimVal _ c) (NPrimVal _ c') _ = c == c'
     headEq (NType {}) (NType {}) _ = True
     headEq (NApp _ (NRef _ n) _) (NApp _ (NRef _ n') _) RunTime = n == n'
+    headEq (NErased _ (Dotted x)) y ph = headEq x y ph
+    headEq x (NErased _ (Dotted y)) ph = headEq x y ph
     headEq (NErased {}) _ RunTime = True
     headEq _ (NErased {}) RunTime = True
     headEq _ _ _ = False
@@ -1054,50 +1042,51 @@ mutual
       = pure err
 
 export
-mkPat : {auto c : Ref Ctxt Defs} -> List Pat -> ClosedTerm -> ClosedTerm -> Core Pat
-mkPat [] orig (Ref fc Bound n) = pure $ PLoc fc n
-mkPat args orig (Ref fc (DataCon t a) n) = pure $ PCon fc n t a args
-mkPat args orig (Ref fc (TyCon a) n) = pure $ PTyCon fc n a args
-mkPat args orig (Ref fc Func n)
+mkPat : {auto c : Ref Ctxt Defs} ->
+        (matchable : Bool) -> List Pat -> ClosedTerm -> ClosedTerm -> Core Pat
+mkPat _ [] orig (Ref fc Bound n) = pure $ PLoc fc n
+mkPat True args orig (Ref fc (DataCon t a) n) = pure $ PCon fc n t a args
+mkPat True args orig (Ref fc (TyCon a) n) = pure $ PTyCon fc n a args
+mkPat True args orig (Ref fc Func n)
   = do prims <- getPrimitiveNames
        mtm <- normalisePrims (const True) isPConst True prims n args orig Env.empty
        case mtm of
          Just tm => if tm /= orig -- check we made progress; if there's an
                                   -- unresolved interface, we might be stuck
                                   -- and we'd loop forever
-                       then mkPat [] tm tm
+                       then mkPat True [] tm tm
                        else -- Possibly this should be an error instead?
                             pure $ PUnmatchable (getLoc orig) orig
          Nothing =>
            do log "compile.casetree" 10 $
                 "Unmatchable function: " ++ show n
               pure $ PUnmatchable (getLoc orig) orig
-mkPat args orig (Bind fc x (Pi _ _ _ s) t)
+mkPat True args orig (Bind fc x (Pi _ _ _ s) t)
     -- For (b:Nat) -> b, the codomain looks like b [__], but we want `b` as the pattern
     = case subst (Erased fc Placeholder) t of
-        App _ t'@(Ref fc Bound n) (Erased {}) =>  pure $ PArrow fc x !(mkPat [] s s) !(mkPat [] t' t')
-        t' =>  pure $ PArrow fc x !(mkPat [] s s) !(mkPat [] t' t')
-mkPat args orig (App fc fn arg)
-    = do parg <- mkPat [] arg arg
-         mkPat (parg :: args) orig fn
-mkPat args orig (As fc _ (Ref _ Bound n) ptm)
-    = pure $ PAs fc n !(mkPat [] ptm ptm)
-mkPat args orig (As fc _ _ ptm)
-    = mkPat [] orig ptm
-mkPat args orig (TDelay fc r ty p)
-    = pure $ PDelay fc r !(mkPat [] orig ty) !(mkPat [] orig p)
-mkPat args orig (PrimVal fc $ PrT c) -- Primitive type constant
+        App _ t'@(Ref fc Bound n) (Erased {}) => pure $ PArrow fc x !(mkPat True [] s s) !(mkPat False [] t' t')
+        t' => pure $ PArrow fc x !(mkPat True [] s s) !(mkPat False [] t' t')
+mkPat True args orig (App fc fn arg)
+    = do parg <- mkPat True [] arg arg
+         mkPat True (parg :: args) orig fn
+mkPat True args orig (As fc _ (Ref _ Bound n) ptm)
+    = pure $ PAs fc n !(mkPat True [] ptm ptm)
+mkPat True args orig (As fc _ _ ptm)
+    = mkPat True [] orig ptm
+mkPat True args orig (TDelay fc r ty p)
+    = pure $ PDelay fc r !(mkPat True [] orig ty) !(mkPat True [] orig p)
+mkPat True args orig (PrimVal fc $ PrT c) -- Primitive type constant
     = pure $ PTyCon fc (UN (Basic $ show c)) 0 []
-mkPat args orig (PrimVal fc c) = pure $ PConst fc c -- Non-type constant
-mkPat args orig (TType fc _) = pure $ PTyCon fc (UN $ Basic "Type") 0 []
-mkPat args orig tm
+mkPat True args orig (PrimVal fc c) = pure $ PConst fc c -- Non-type constant
+mkPat True args orig (TType fc _) = pure $ PTyCon fc (UN $ Basic "Type") 0 []
+mkPat _ args orig tm
    = do log "compile.casetree" 10 $
           "Catchall: marking " ++ show tm ++ " as unmatchable"
         pure $ PUnmatchable (getLoc orig) orig
 
 export
 argToPat : {auto c : Ref Ctxt Defs} -> ClosedTerm -> Core Pat
-argToPat tm = mkPat [] tm tm
+argToPat tm = mkPat True [] tm tm
 
 mkPatClause : {auto c : Ref Ctxt Defs} ->
               FC -> Name ->
@@ -1146,7 +1135,7 @@ patCompile fc fn phase ty (p :: ps)
          pats <- mkPatClausesFrom 0 ns (p :: ps)
          -- low verbosity level: pretty print fully resolved names
          logC "compile.casetree" 5 $ do
-           pats <- traverse toFullNames $ forget pats
+           pats <- toFullNames $ forget pats
            pure $ "Pattern clauses:\n"
                 ++ show (indent 2 $ vcat $ pretty <$> pats)
          -- higher verbosity: dump the raw data structure

@@ -70,12 +70,12 @@ mutual
   export
   Show InferredFunctionType where
     show (MkInferredFunctionType returnType argumentTypes) =
-      assert_total $ showSep " -> " (show <$> (argumentTypes ++ [returnType]))
+      assert_total $ joinBy " -> " (show <$> (argumentTypes ++ [returnType]))
 
   export
   Show JavaLambdaType where
     show (MkJavaLambdaType intf method methodType implementationType) =
-      showSep " " ["Lambda", show intf, method, show methodType, show implementationType]
+      joinBy " " ["Lambda", show intf, method, show methodType, show implementationType]
 
   export
   Show InferredType where
@@ -88,7 +88,7 @@ mutual
       show IFloat = "float"
       show IDouble = "double"
       show (IRef clsName _ []) = clsName
-      show (IRef clsName _ typeParams) = assert_total (clsName ++ "<" ++ showSep ", " (show <$> typeParams) ++ ">")
+      show (IRef clsName _ typeParams) = assert_total (clsName ++ "<" ++ joinBy ", " (show <$> typeParams) ++ ">")
       show (IArray elemTy) = "Array " ++ show elemTy
       show (IFunction lambdaTy) = assert_total $ "Function " ++ show lambdaTy
       show IUnknown = "unknown"
@@ -335,11 +335,11 @@ parse desc =
 mutual
   createExtPrimTypeSpecFn : InferredFunctionType -> String
   createExtPrimTypeSpecFn (MkInferredFunctionType returnType parameterTypes) =
-    showSep "->" (createExtPrimTypeSpec <$> parameterTypes) ++ "->" ++ createExtPrimTypeSpec returnType
+    joinBy "->" (createExtPrimTypeSpec <$> parameterTypes) ++ "->" ++ createExtPrimTypeSpec returnType
 
   createTypeParamsSpec : List InferredType -> String
   createTypeParamsSpec [] = ""
-  createTypeParamsSpec typeParams = "<" ++ showSep ", " (createExtPrimTypeSpec <$> typeParams) ++ ">"
+  createTypeParamsSpec typeParams = "<" ++ joinBy ", " (createExtPrimTypeSpec <$> typeParams) ++ ">"
 
   export
   createExtPrimTypeSpec : InferredType -> String
@@ -355,7 +355,7 @@ mutual
   createExtPrimTypeSpec (IRef ty Interface params) = "i:" ++ ty ++ createTypeParamsSpec params
   createExtPrimTypeSpec (IRef ty _ params) = ty ++ createTypeParamsSpec params
   createExtPrimTypeSpec (IFunction (MkJavaLambdaType intf method methodType implementationType)) =
-    "λ" ++ showSep "," [createExtPrimTypeSpec intf, method, createExtPrimTypeSpecFn methodType,
+    "λ" ++ joinBy "," [createExtPrimTypeSpec intf, method, createExtPrimTypeSpecFn methodType,
       createExtPrimTypeSpecFn implementationType]
   createExtPrimTypeSpec (IArray ty) = "[" ++ createExtPrimTypeSpec ty
   createExtPrimTypeSpec IUnknown = createExtPrimTypeSpec inferredObjectType

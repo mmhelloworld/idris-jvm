@@ -6,16 +6,10 @@ import Compiler.Opts.ConstantFold
 import Compiler.Opts.Identity
 import Compiler.Opts.InlineHeuristics
 
-import Core.CompileExpr
-import Core.Context
 import Core.Context.Log
-import Core.FC
 import Core.Hash
 import Core.Options
-import Core.TT
 
-import Data.Maybe
-import Data.List
 import Data.List.Quantifiers
 import Data.SnocList
 import Data.String
@@ -27,8 +21,6 @@ import Libraries.Data.List.LengthMatch
 import Libraries.Data.NameMap
 import Libraries.Data.WithDefault
 import Libraries.Data.List.SizeOf
-import Libraries.Data.SnocList.SizeOf
-import Libraries.Data.SnocList.Extra
 
 %default covering
 

@@ -24,8 +24,8 @@ import Idris.Syntax
 import Idris.Resugar
 import Idris.Doc.String
 
-import Libraries.Data.SortedMap
-import Libraries.Data.SortedSet
+import Data.SortedMap
+import Data.SortedSet
 import Data.List
 import Data.List.Lazy
 import Data.Maybe

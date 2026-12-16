@@ -1,0 +1,4 @@
+. ../../testutils.sh
+
+idris2 InlineCase.idr -o inline-case
+grep "define InlineCase-product" build/exec/inline-case_app/inline-case.ss

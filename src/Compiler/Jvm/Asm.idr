@@ -15,8 +15,8 @@ import Data.List.Lazy
 import Data.List1
 import Data.Maybe
 import Data.String
-import Libraries.Data.SortedMap
-import Libraries.Data.SortedSet
+import Data.SortedMap
+import Data.SortedSet
 import Libraries.Data.String.Extra
 import Data.Vect
 import Debug.Trace
@@ -509,7 +509,7 @@ record SpecialisedSignature where
 
 public export
 Show SpecialisedSignature where
-  show (MkSpecialisedSig name _ type) = show name ++ " : " ++ showSep " -> " (show <$> (type.parameterTypes ++ [type.returnType]))
+  show (MkSpecialisedSig name _ type) = show name ++ " : " ++ joinBy " -> " (show <$> (type.parameterTypes ++ [type.returnType]))
 
 -- A function may need more than one specialisation (e.g. called with Int at one
 -- site and Long at another).  The list holds one entry per unique param-type
@@ -589,8 +589,8 @@ Show SpecialisedConstructor where
   show (MkSpecialisedCon name _ _ paramTypes fieldTypes specClassName tconClassName tconFamilyBase) =
     show name ++ " -> " ++ specClassName ++ " [tcon=" ++ tconClassName
     ++ ", base=" ++ tconFamilyBase ++ "] ("
-    ++ showSep ", " (show <$> paramTypes) ++ ") [fields="
-    ++ showSep ", " (show <$> fieldTypes) ++ "]"
+    ++ joinBy ", " (show <$> paramTypes) ++ ") [fields="
+    ++ joinBy ", " (show <$> fieldTypes) ++ "]"
 
 public export
 ConSpecialisationPlan : Type

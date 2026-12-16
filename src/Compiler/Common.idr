@@ -5,35 +5,32 @@ import Compiler.ANF
 import Compiler.CompileExpr
 import Compiler.Inline
 import Compiler.LambdaLift
-import Compiler.NoMangle
 import Compiler.Opts.Constructor
 import Compiler.Opts.CSE
 import Compiler.VMCode
 
 import Core.Binary.Prims
-import Core.Context
-import Core.Context.Log
 import Core.Directory
-import Core.Options
-import Core.TT
 import Core.TTC
 
-import Data.List
-import Data.List1
+import Data.IOArray
 import Data.String as String
+import Data.SortedSet
 import Libraries.Data.NameMap
 import Libraries.Data.NatSet
-import Libraries.Data.IOArray
 import Libraries.Data.WithDefault
 import Libraries.Utils.Scheme
 
 import Idris.Syntax
-import Idris.Env
 
-import System.Directory
+import System.File
 import System.Info
 
 %default covering
+
+||| Tag to indicate if the compiler needs to stop execution immediately
+public export
+data ControlFlow = Continue | Abort
 
 ||| Generic interface to some code generator
 public export
@@ -183,9 +180,9 @@ getAllDesc (n@(Resolved i) :: rest) arr defs
                  ignore $ addDef n def
                  let refs = refersToRuntime def
                  if multiplicity def /= erased
-                    then do coreLift $ writeArray arr i (i, bin)
+                    then do coreLift_ $ writeArray arr i (i, bin)
                             let refs = refersToRuntime def
-                            refs' <- traverse toResolvedNames (keys refs)
+                            refs' <- toResolvedNames (keys refs)
                             getAllDesc (refs' ++ rest) arr defs
                     else do log "compile.execute" 20
                                $ "Dropping " ++ show n ++ " because it's erased"
@@ -251,7 +248,7 @@ addForeignImpl n
     = do defs <- get Ctxt
          Just def <- lookupCtxtExact n (gamma defs)        | Nothing => pure ()
          let Just (MkForeign cs atys retty) = compexpr def | _ => pure ()
-         let xs = map snd $ filter (\x => fst x == n) defs.options.foreignImpl
+         let xs = map snd $ filter (\x => fst x == n) $ Prelude.toList defs.options.foreignImpl
          setCompiled n (MkForeign (xs ++ cs) atys retty)
 
 -- Get the names of the functions we're exporting to the given back end, and
@@ -313,7 +310,7 @@ getCompileDataWith exports doLazyAnnots phase_in tm_in
          log "compile.execute" 70 $
            "Found names: " ++ concat (intersperse ", " $ map show $ ns)
          tm <- toFullNames tm_in
-         natHackNames' <- traverse toResolvedNames natHackNames
+         natHackNames' <- toResolvedNames natHackNames
          -- make an array of Bools to hold which names we've found (quicker
          -- to check than a NameMap!)
          asize <- getNextEntry
@@ -324,7 +321,7 @@ getCompileDataWith exports doLazyAnnots phase_in tm_in
 
          let entries = catMaybes !(coreLift (toList arr))
          let allNs = map (Resolved . fst) entries
-         cns <- traverse toFullNames allNs
+         cns <- toFullNames allNs
          log "compile.execute" 30 $
            "All names: " ++ concat (intersperse ", " $ map show $ zip allNs cns)
 
@@ -434,7 +431,7 @@ getIncCompileData doLazyAnnots phase
          -- Compile all the names in 'toIR', since those are the ones defined
          -- in the current source file
          let ns = keys (toIR defs)
-         cns <- traverse toFullNames ns
+         cns <- toFullNames ns
          rcns <- filterM nonErased cns
          cseDefs <- catMaybes <$> traverse compDef rcns
 

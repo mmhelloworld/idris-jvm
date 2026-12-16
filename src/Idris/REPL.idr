@@ -6,17 +6,11 @@ import Compiler.Inline
 import Core.Case.CaseTree
 import Core.CompileExpr
 import Core.CompileExpr.Pretty
-import Core.Context
-import Core.Context.Log
 import Core.Context.Pretty
 import Core.Directory
 import Core.Env
-import Core.FC
 import Core.LinearCheck
 import Core.Metadata
-import Core.Normalise
-import Core.Options
-import Core.TT
 import Core.TT.Views
 import Core.Termination
 import Core.Unify
@@ -59,20 +53,17 @@ import TTImp.Utils
 import TTImp.BindImplicits
 import TTImp.ProcessDecls
 
-import Data.List
-import Data.List1
 import Data.Maybe
+import Data.String
 import Libraries.Data.NatSet
 import Libraries.Data.NameMap
 import Libraries.Data.PosMap
+import Libraries.Data.String as L
 import Data.Stream
 import Data.String
-import Libraries.Data.List.Extra
 import Libraries.Data.SparseMatrix
-import Libraries.Data.String.Extra
 import Libraries.Data.Tap
 import Libraries.Data.WithDefault
-import Libraries.Text.PrettyPrint.Prettyprinter.Util
 import Libraries.Utils.Path
 import Libraries.System.Directory.Tree
 
@@ -96,15 +87,15 @@ showInfo (n, idx, d)
          whenJust (compexpr d) $ \ expr =>
            coreLift_ $ putStrLn ("Compiled: " ++ show expr)
          coreLift_ $ putStrLn ("Refers to: " ++
-                               show !(traverse getFullName (keys (refersTo d))))
+                               show !(toFullNames (keys (refersTo d))))
          coreLift_ $ putStrLn ("Refers to (runtime): " ++
-                               show !(traverse getFullName (keys (refersToRuntime d))))
+                               show !(toFullNames (keys (refersToRuntime d))))
          coreLift_ $ putStrLn ("Flags: " ++ show (flags d))
          when (not (isNil (sizeChange d))) $
             let scinfo = map (\s => show (fnCall s) ++ ": " ++
-                                    show (fnArgs s)) !(traverse toFullNames (sizeChange d)) in
+                                    show (fnArgs s)) !(toFullNames (sizeChange d)) in
                 coreLift_ $ putStrLn $
-                        "Size change: " ++ showSep ", " scinfo
+                        "Size change: " ++ joinBy ", " scinfo
 
 prettyInfo : {auto c : Ref Ctxt Defs} ->
              {auto s : Ref Syn SyntaxInfo} ->
@@ -112,9 +103,9 @@ prettyInfo : {auto c : Ref Ctxt Defs} ->
 prettyInfo (n, idx, d)
     = do let nm = fullname d
          def <- toFullNames (definition d)
-         referCT <- traverse getFullName (keys (refersTo d))
-         referRT <- traverse getFullName (keys (refersToRuntime d))
-         schanges <- traverse toFullNames $ sizeChange d
+         referCT <- toFullNames (keys (refersTo d))
+         referRT <- toFullNames (keys (refersToRuntime d))
+         schanges <- toFullNames $ sizeChange d
          pp <- getPPrint
          setPPrint ({ showMachineNames := True } pp)
          def <- Resugared.prettyDef def
@@ -174,14 +165,11 @@ setOpt : {auto c : Ref Ctxt Defs} ->
          {auto o : Ref ROpts REPLOpts} ->
          REPLOpt -> Core ()
 setOpt (ShowImplicits t)
-    = do pp <- getPPrint
-         setPPrint ({ showImplicits := t } pp)
+    = updatePPrint { showImplicits := t }
 setOpt (ShowNamespace t)
-    = do pp <- getPPrint
-         setPPrint ({ fullNamespace := t } pp)
+    = updatePPrint { fullNamespace := t }
 setOpt (ShowMachineNames t)
-    = do pp <- getPPrint
-         setPPrint ({ showMachineNames := t } pp)
+    = updatePPrint { showMachineNames := t }
 setOpt (ShowTypes t)
     = update ROpts { showTypes := t }
 setOpt (EvalMode m)
@@ -232,7 +220,7 @@ printClause l i (WithClause _ lhsraw rig wvraw prf flags csraw)
                    -- TODO: remove `the` after fix idris-lang/Idris2#3418
                 ++ maybe "" (the (_ -> _) $ \(rg, nm) => " proof " ++ showCount rg ++ show nm) prf
                 ++ "\n")
-               ++ showSep "\n" cs)
+               ++ joinBy "\n" cs)
 printClause l i (ImpossibleClause _ lhsraw)
     = do lhs <- pterm $ map defaultKindedName lhsraw -- hack
          pure (relit l (pack (replicate i ' ') ++ show lhs ++ " impossible"))
@@ -254,20 +242,17 @@ updateFile update
          coreLift_ $ writeFile f (unlines (update (lines content)))
          pure (DisplayEdit emptyDoc)
 
-rtrim : String -> String
-rtrim str = reverse (ltrim (reverse str))
-
 addClause : String -> Nat -> List String -> List String
-addClause c Z [] = rtrim c :: []
+addClause c Z [] = L.rtrim c :: []
 addClause c Z (x :: xs)
     = if all isSpace (unpack x)
-         then rtrim c :: x :: xs
+         then L.rtrim c :: x :: xs
          else x :: addClause c Z xs
 addClause c (S k) (x :: xs) = x :: addClause c k xs
 addClause c (S k) [] = [c]
 
 caseSplit : String -> Nat -> List String -> List String
-caseSplit c Z (x :: xs) = rtrim c :: xs
+caseSplit c Z (x :: xs) = L.rtrim c :: xs
 caseSplit c (S k) (x :: xs) = x :: caseSplit c k xs
 caseSplit c _ [] = [c]
 
@@ -1012,7 +997,7 @@ process (Missing n)
                                                     do tms <- traverse (displayPatTerm defs) cs
                                                        pure $ CasesMissing fn tms
                                                  NonCoveringCall ns_in =>
-                                                   do ns <- traverse getFullName ns_in
+                                                   do ns <- toFullNames ns_in
                                                       pure $ CallsNonCovering fn ns
                                                  _ => pure $ AllCasesCovered fn)
                                (map fst ts)
@@ -1198,11 +1183,11 @@ mutual
 
   export
   handleMissing' : MissedResult -> String
-  handleMissing' (CasesMissing x xs) = show x ++ ":\n" ++ showSep "\n" xs
+  handleMissing' (CasesMissing x xs) = show x ++ ":\n" ++ joinBy "\n" xs
   handleMissing' (CallsNonCovering fn ns) = (show fn ++ ": Calls non covering function"
                                            ++ (case ns of
                                                  [f] => " " ++ show f
-                                                 _ => "s: " ++ showSep ", " (map show ns)))
+                                                 _ => "s: " ++ joinBy ", " (map show ns)))
   handleMissing' (AllCasesCovered fn) = show fn ++ ": All cases covered"
 
   export
@@ -1275,9 +1260,9 @@ mutual
   displayResult (Edited (EditError x)) = printResult x
   displayResult (Edited (MadeLemma lit name pty pappstr))
     = printResult $ pretty0 (relit lit (show name ++ " : " ++ show pty ++ "\n") ++ pappstr)
-  displayResult (Edited (MadeWith lit wapp)) = printResult $ pretty0 $ showSep "\n" (map (relit lit) wapp)
-  displayResult (Edited (MadeCase lit cstr)) = printResult $ pretty0 $ showSep "\n" (map (relit lit) cstr)
-  displayResult (Edited (MadeIntro is)) = printResult $ pretty0 $ showSep "\n" (toList is)
+  displayResult (Edited (MadeWith lit wapp)) = printResult $ pretty0 $ joinBy "\n" (map (relit lit) wapp)
+  displayResult (Edited (MadeCase lit cstr)) = printResult $ pretty0 $ joinBy "\n" (map (relit lit) cstr)
+  displayResult (Edited (MadeIntro is)) = printResult $ pretty0 $ joinBy "\n" (toList is)
   displayResult (OptionsSet opts) = printResult (vsep (pretty0 <$> opts))
 
   -- do not use a catchall so that we are warned when a new constructor is added
@@ -1289,7 +1274,7 @@ mutual
   export
   displayHelp : String
   displayHelp =
-    showSep "\n" $ map cmdInfo help
+    joinBy "\n" $ map cmdInfo help
     where
       makeSpace : Nat -> String
       makeSpace n = pack $ take n (repeat ' ')
@@ -1300,7 +1285,7 @@ mutual
         m ++ (makeSpace $ c2 `minus` length m) ++ r
 
       cmdInfo : (List String, CmdArg, String) -> String
-      cmdInfo (cmds, args, text) = " " ++ col 18 36 (showSep " " cmds) (show args) text
+      cmdInfo (cmds, args, text) = " " ++ col 18 36 (joinBy " " cmds) (show args) text
 
   ||| Display errors that may occur when starting the REPL.
   ||| Does not force the REPL to exit, just prints the error(s).

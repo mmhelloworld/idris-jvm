@@ -1,12 +1,7 @@
 module TTImp.Interactive.CaseSplit
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Metadata
-import Core.Normalise
-import Core.TT
 import Core.UnifyState
 import Core.Value
 
@@ -16,14 +11,10 @@ import Idris.Syntax
 import TTImp.Elab
 import TTImp.Elab.Check
 import TTImp.ProcessDef
-import TTImp.ProcessDecls
 import TTImp.TTImp
 import TTImp.TTImp.Functor
 import TTImp.Unelab
 import TTImp.Utils
-
-import Data.List
-import Libraries.Data.NameMap
 
 %default covering
 
@@ -110,7 +101,7 @@ findCons n lhs
                                                ("Not a type constructor " ++
                                                   show res)))
                              pure (OK (fn, !(toFullNames tyn),
-                                           !(traverse toFullNames $ fromMaybe [] cons)))
+                                           !(toFullNames $ fromMaybe [] cons)))
 
 findAllVars : Term vars -> List Name
 findAllVars (Bind _ x (PVar {}) sc)
@@ -274,7 +265,7 @@ mkCase {c} {u} fn orig lhs_raw
                -- once split and turned into a pattern)
                (lhs, _) <- elabTerm {c} {m} {u}
                                     fn (InLHS erased) [] (MkNested [])
-                                    Env.empty (IBindHere (getFC lhs_raw) PATTERN lhs_raw)
+                                    Env.empty (IBindHere (getFC lhs_raw) COVERAGE lhs_raw)
                                     Nothing
                -- Revert all public back to false
                setAllPublic False
@@ -289,14 +280,9 @@ mkCase {c} {u} fn orig lhs_raw
            (\err =>
                do put Ctxt defs
                   put UST ust
-                  case err of
-                       WhenUnifying _ gam env l r err
-                         => do let defs = { gamma := gam } defs
-                               if !(impossibleOK defs !(nf defs env l)
-                                                      !(nf defs env r))
-                                  then pure (Impossible lhs_raw)
-                                  else pure Invalid
-                       _ => pure Invalid)
+                  if !(impossibleErrOK defs err)
+                     then pure (Impossible lhs_raw)
+                     else pure Invalid)
 
 substLets : {vars : _} ->
             Term vars -> Term vars
@@ -305,12 +291,12 @@ substLets (Bind _ n (PLet _ c val ty) sc) = substLets (subst val sc)
 substLets (Bind fc n b sc) = Bind fc n b (substLets sc)
 substLets tm = tm
 
-combine : List ClauseUpdate -> List ClauseUpdate ->
+combine : Name -> List ClauseUpdate -> List ClauseUpdate ->
           SplitResult (List ClauseUpdate)
-combine [] [] = SplitFail NoValidSplit
-combine [] acc = OK (reverse acc)
-combine (Invalid :: xs) acc = combine xs acc
-combine (x :: xs) acc = combine xs (x :: acc)
+combine _ [] [] = SplitFail NoValidSplit
+combine _ [] acc = OK (reverse acc)
+combine n (Invalid :: xs) acc = SplitFail (CantSplitThis n "Can't find coverage split")
+combine n (x :: xs) acc = combine n xs (x :: acc)
 
 export
 getSplitsLHS : {auto c : Ref Ctxt Defs} ->
@@ -337,7 +323,7 @@ getSplitsLHS fc envlen lhs_in n
          cases <- traverse (mkCase idx rawlhs) trycases
          log "interaction.casesplit" 3 $ "Found cases: " ++ show cases
 
-         pure (combine cases [])
+         pure (combine n cases [])
 
 export
 getSplits : {auto c : Ref Ctxt Defs} ->

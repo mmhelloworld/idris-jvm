@@ -2,21 +2,16 @@ module Compiler.ES.Codegen
 
 import Compiler.Common
 import Core.CompileExpr
-import Core.Context
-import Core.Context.Log
 import Core.Directory
-import Core.Options
 import Core.Env
-import Core.Normalise
-import Data.List1
 import Data.String
+import Data.SortedMap
 import Compiler.ES.Ast
 import Compiler.ES.Doc
 import Compiler.ES.ToAst
 import Compiler.TailRec
 import Compiler.ES.State
 import Compiler.NoMangle
-import Libraries.Data.SortedMap
 import Protocol.Hex
 import Libraries.Data.String.Extra
 
@@ -24,6 +19,7 @@ import Idris.Pretty.Annotations
 import Idris.Syntax
 import Idris.Doc.String
 
+import Data.String
 import Data.Vect
 
 --------------------------------------------------------------------------------
@@ -839,6 +835,6 @@ compileToES c s cg tm ccTypes = do
 
   -- complete preamble, including content from additional
   -- support files (if any)
-  let pre = showSep "\n" $ static_preamble :: (values $ preamble st)
+  let pre = joinBy "\n" $ static_preamble :: (values $ preamble st)
 
   pure $ fastUnlines [pre,allDecls,main]

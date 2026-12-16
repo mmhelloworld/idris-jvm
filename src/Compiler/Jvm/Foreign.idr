@@ -9,7 +9,7 @@ import Core.Name
 import Core.Reflect
 import Core.TT
 
-import Libraries.Data.SortedMap
+import Data.SortedMap
 import Data.List
 import Data.List1
 import Data.Vect

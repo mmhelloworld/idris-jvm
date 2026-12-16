@@ -1,24 +1,17 @@
 module Core.AutoSearch
 
-import Core.Context
 import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Normalise
-import Core.TT
 import Core.Unify
 import Core.Value
 
 import Data.Either
-import Data.List
-import Data.SnocList
 import Data.Maybe
 
 import Libraries.Data.NatSet
 import Libraries.Data.List.SizeOf
-
 import Libraries.Data.WithDefault
-import Libraries.Data.SnocList.SizeOf
 
 %default covering
 
@@ -562,7 +555,7 @@ searchType {vars} fc rigc defaults trying depth def checkdets top env target
     tryGroups merr nty ((ambigok, g) :: gs)
         = tryUnifyUnambig'
              (do logC "auto" 5
-                        (do gn <- traverse getFullName g
+                        (do gn <- toFullNames g
                             pure ("Search: Trying " ++ show (length gn) ++
                                            " names " ++ show gn))
                  logNF "auto" 5 "For target" env nty

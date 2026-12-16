@@ -23,8 +23,8 @@ import Data.Vect
 import Debug.Trace
 
 import Libraries.Data.NameMap
-import Libraries.Data.SortedMap
-import Libraries.Data.SortedSet
+import Data.SortedMap
+import Data.SortedSet
 import Libraries.Utils.Path
 
 import System.File
@@ -3530,8 +3530,8 @@ buildSpecialisationPlan programName defs stateRefs reachable = iterate
       when (shouldDebug && (debugFunction `isInfixOf` show callee)) $ do
         mNat <- naturalType callee
         coreLift $ printLn $ "[plan] site " ++ show callee
-          ++ " logged=" ++ showSep " -> " (show <$> (fnType.parameterTypes ++ [fnType.returnType]))
-          ++ " natural=" ++ maybe "?" (\n => showSep " -> " (show <$> (n.parameterTypes ++ [n.returnType]))) mNat
+          ++ " logged=" ++ joinBy " -> " (show <$> (fnType.parameterTypes ++ [fnType.returnType]))
+          ++ " natural=" ++ maybe "?" (\n => joinBy " -> " (show <$> (n.parameterTypes ++ [n.returnType]))) mNat
       case SortedMap.lookup (jvmSimpleName callee) defs of
         Just def@(MkNmFun compiledParams body) => do
               -- A specialised signature only earns its emission when it is

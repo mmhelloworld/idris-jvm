@@ -1,19 +1,14 @@
 module Core.Unify
 
 import Core.Case.CaseTree
-import Core.Context
 import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.GetType
 import Core.Normalise
 import Core.Options
-import Core.TT
 import public Core.UnifyState
 import Core.Value
 
-import Data.List
-import Data.SnocList
 import Data.Maybe
 
 import Libraries.Data.List.SizeOf
@@ -22,7 +17,6 @@ import Libraries.Data.VarSet
 
 import Libraries.Data.IntMap
 import Libraries.Data.NameMap
-import Libraries.Data.SnocList.SizeOf
 
 %default covering
 
@@ -247,7 +241,7 @@ postpone loc mode logstr env x y
     checkDefined : Defs -> NF vars -> Core ()
     checkDefined defs (NApp _ (NRef _ n) _)
         = do Just _ <- lookupCtxtExact n (gamma defs)
-                  | _ => throw (UndefinedName loc n)
+                  | _ => throw $ UndefinedName loc n
              pure ()
     checkDefined _ _ = pure ()
 
@@ -570,9 +564,9 @@ tryInstantiate {newvars} loc mode env mname mref num mdef locs otm tm
             List (Var newvars) ->
             IVars vs newvars -> Term newvars -> Term vs ->
             Core (Maybe (Term vs))
-    mkDef (v :: vs) vars soln (Bind bfc x (Pi fc c _ ty) sc)
+    mkDef (v :: vs) vars soln (Bind bfc x (Pi fc c info ty) sc)
        = do sc' <- mkDef vs (ICons (Just v) vars) soln sc
-            pure $ (Bind bfc x (Lam fc c Explicit (Erased bfc Placeholder)) <$> sc')
+            pure $ (Bind bfc x (Lam fc c info (Erased bfc Placeholder)) <$> sc')
     mkDef vs vars soln (Bind bfc x b@(Let _ c val ty) sc)
        = do mbsc' <- mkDef vs (ICons Nothing vars) soln sc
             flip traverseOpt mbsc' $ \sc' =>
@@ -859,7 +853,7 @@ mutual
                        qargs <- traverse (quote empty env) args'
                        qtm <- quote empty env tmnf
                        pure $ "Unifying: " ++ show mname ++ " " ++ show qargs ++
-                              " with " ++ show qtm) -- first attempt, try 'empty', only try 'defs' when on 'retry'?
+                              " with " ++ show !(toFullNames qtm)) -- first attempt, try 'empty', only try 'defs' when on 'retry'?
            case !(patternEnv env args) of
                 Nothing =>
                   do Just hdef <- lookupCtxtExact (Resolved mref) (gamma defs)
@@ -1186,7 +1180,7 @@ mutual
                    let ys = map snd ys
 
                    logC "unify" 20 $
-                     pure $ "Constructor " ++ show x
+                     pure $ "Constructor \{show !(toFullNames x)} (\{show x})"
                    logC "unify" 20 $ map (const "") $ traverse_ (dumpArg env) xs
                    logC "unify" 20 $ map (const "") $ traverse_ (dumpArg env) ys
                    unifyArgs mode loc env xs ys
@@ -1380,7 +1374,6 @@ Eq SolveMode where
   Defaults == Defaults = True
   LastChance == LastChance = True
   _ == _ = False
-
 
 retry : {auto c : Ref Ctxt Defs} ->
         {auto u : Ref UST UState} ->

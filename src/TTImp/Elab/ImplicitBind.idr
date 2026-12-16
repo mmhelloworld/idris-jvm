@@ -2,16 +2,10 @@ module TTImp.Elab.ImplicitBind
 -- Machinery needed for handling implicit name bindings (either pattern
 -- variables or unbound implicits as type variables)
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Coverage
 import Core.Env
 import Core.Metadata
-import Core.Normalise
 import Core.Unify
-import Core.UnifyState
-import Core.TT
 import Core.Value
 
 import Idris.REPL.Opts
@@ -21,7 +15,6 @@ import TTImp.Elab.Check
 import TTImp.Elab.Delayed
 import TTImp.TTImp
 
-import Data.List
 import Libraries.Data.NameMap
 import Libraries.Data.SnocList.SizeOf
 
@@ -344,8 +337,10 @@ getToBind {vars} fc elabmode impmode env excepts
          let hnames = map fst res
          -- Return then in dependency order
          let res' = depSort hnames res
-         log "elab.implicits" 10 $ "Bound names: " ++ show res
-         log "elab.implicits" 10 $ "Sorted: " ++ show res'
+         logC "elab.implicits" 10 $ do
+           pure $ "Bound names: " ++ show !(toFullNames res)
+         logC "elab.implicits" 10 $ do
+           pure $ "Sorted: " ++ show !(toFullNames res')
          pure res'
   where
     normBindingTy : Defs -> ImplBinding vars -> Core (ImplBinding vars)
@@ -353,14 +348,14 @@ getToBind {vars} fc elabmode impmode env excepts
         = do case impmode of
                   COVERAGE => do tynf <- nf defs env ty
                                  when !(isEmpty defs env tynf) $
-                                    throw (InternalError "Empty pattern in coverage check")
+                                    throw ImpossibleCase
                   _ => pure ()
              pure $ NameBinding loc c p tm !(normaliseType defs env ty)
     normBindingTy defs (AsBinding c p tm ty pat)
         = do case impmode of
                   COVERAGE => do tynf <- nf defs env ty
                                  when !(isEmpty defs env tynf) $
-                                    throw (InternalError "Empty pattern in coverage check")
+                                    throw ImpossibleCase
                   _ => pure ()
              pure $ AsBinding c p tm !(normaliseType defs env ty)
                                      !(normaliseHoles defs env pat)
@@ -456,7 +451,8 @@ checkBindVar rig elabinfo nest env fc nm topexp
                    case implicitMode elabinfo of
                         PI _ => setInvertible fc n
                         _ => pure ()
-                   log "elab.implicits" 5 $ "Added Bound implicit " ++ show (n, (rig, tm, exp, bty))
+                   logC "elab.implicits" 5 $ do
+                     pure $ "Added Bound implicit " ++ show (n, (rig, tm, !(toFullNames exp), !(toFullNames bty)))
                    update EST { boundNames $= ((n, NameBinding fc rig Explicit tm exp) ::),
                                 toBind $= ((n, NameBinding fc rig Explicit tm bty) :: ) }
 

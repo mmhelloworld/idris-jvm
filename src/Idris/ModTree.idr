@@ -1,12 +1,8 @@
 module Idris.ModTree
 
 import Core.Binary
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Directory
 import Core.Metadata
-import Core.Options
 import Core.InitPrimitives
 import Core.UnifyState
 
@@ -16,14 +12,12 @@ import Idris.REPL.Common
 import Idris.Syntax
 import Idris.Pretty
 
-import Data.List
 import Data.Either
 import Data.String
 
 import System.Directory
 
 import Libraries.Data.StringMap
-import Libraries.Data.String.Extra as Extra
 
 %default covering
 
@@ -54,7 +48,7 @@ record BuildMod where
 
 export
 Show BuildMod where
-  show t = buildFile t ++ " [" ++ showSep ", " (map show (imports t)) ++ "]"
+  show t = buildFile t ++ " [" ++ joinBy ", " (map show (imports t)) ++ "]"
 
 data AllMods : Type where
 
@@ -225,8 +219,9 @@ needsBuilding sourceFile ttcFile depFiles
          | Left err => throw (FileErr ttcFile err)
        pure True
 
-
+export
 buildMod : {auto c : Ref Ctxt Defs} ->
+           {auto m : Ref MD Metadata} ->
            {auto s : Ref Syn SyntaxInfo} ->
            {auto o : Ref ROpts REPLOpts} ->
            FC -> Nat -> Nat -> BuildMod ->
@@ -252,7 +247,7 @@ buildMod loc num len mod
         rebuild <- needsBuilding sourceFile ttcFile depFiles
 
         u <- newRef UST initUState
-        m <- newRef MD (initMetadata (PhysicalIdrSrc modNamespace))
+        put MD (initMetadata (PhysicalIdrSrc modNamespace))
         put Syn initSyntax
 
         errs <- ifThenElse (not rebuild) (pure []) $
@@ -271,6 +266,7 @@ buildMod loc num len mod
 
 export
 buildMods : {auto c : Ref Ctxt Defs} ->
+            {auto m : Ref MD Metadata} ->
             {auto s : Ref Syn SyntaxInfo} ->
             {auto o : Ref ROpts REPLOpts} ->
             FC -> Nat -> Nat -> List BuildMod ->
@@ -329,6 +325,7 @@ buildAll allFiles
     = do mods <- getAllBuildMods EmptyFC [] allFiles
          -- There'll be duplicates, so if something is already built, drop it
          let mods' = dropLater mods
+         m <- newRef MD (initMetadata (Virtual Interactive))
          buildMods EmptyFC 1 (length mods') mods'
   where
     dropLater : List BuildMod -> List BuildMod

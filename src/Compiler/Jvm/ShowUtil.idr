@@ -6,6 +6,9 @@ import Core.Name
 import Core.TT
 import Data.Vect
 import Data.List
+import Data.String
+
+%hide Data.String.indent
 
 quoted : String -> String
 quoted str = "\"" ++ str ++ "\""
@@ -47,25 +50,25 @@ mutual
     showNamedCExp n (NmLet fc x y z) = "\n" ++ indent n ("let " ++ show x ++ " = \n") ++
         showNamedCExp (n + 1) y ++ "\n" ++ indent n "in\n" ++ indent n (showNamedCExp (n + 1) z)
     showNamedCExp n (NmApp fc (NmRef _ name) xs) = show name ++ "(" ++
-        (showSep ", " $ showNamedCExp n <$> xs) ++ ")"
+        (joinBy ", " $ showNamedCExp n <$> xs) ++ ")"
     showNamedCExp n (NmApp fc x xs) = showNamedCExp n x ++ "<$>(" ++
-        (showSep ", " $ showNamedCExp n <$> xs) ++ ")"
+        (joinBy ", " $ showNamedCExp n <$> xs) ++ ")"
     showNamedCExp n (NmCon fc x _ tag xs) = "new " ++ show x ++ "(" ++ show tag ++
-        ", " ++ (showSep "," $ showNamedCExp n <$> xs) ++ ")"
+        ", " ++ (joinBy "," $ showNamedCExp n <$> xs) ++ ")"
     showNamedCExp n (NmOp fc op xs) = show op ++ "(" ++
-        (showSep "," $ showNamedCExp n <$> toList xs) ++ ")"
+        (joinBy "," $ showNamedCExp n <$> toList xs) ++ ")"
     showNamedCExp n (NmExtPrim fc p xs) = "extprim$" ++ show p ++ "(" ++
-        (showSep "," $ showNamedCExp n <$> xs) ++ ")"
+        (joinBy "," $ showNamedCExp n <$> xs) ++ ")"
     showNamedCExp n (NmForce _ _ x) = "force" ++ "(" ++ showNamedCExp n x ++ ")"
     showNamedCExp n (NmDelay _ _ x) = "delay" ++ "(" ++ showNamedCExp n x ++ ")"
     showNamedCExp n (NmConCase fc sc xs def) = "\n" ++
         indent n ("constructorswitch" ++ "(" ++ showNamedCExp n sc ++ ")\n") ++
-            showSep "\n" (showNamedConAlt (n + 1) <$> xs) ++
+            joinBy "\n" (showNamedConAlt (n + 1) <$> xs) ++
                 maybe "" (\defExp => "\n" ++ indent (n + 1) "default:\n" ++
                     indent (n + 1) (showNamedCExp (n + 1) defExp)) def
     showNamedCExp n (NmConstCase fc sc xs def) = "\n" ++
         indent n ("constantswitch" ++"(" ++ showNamedCExp n sc ++ ")\n") ++
-            showSep "\n" (showNamedConstAlt (n + 1) <$> xs) ++
+            joinBy "\n" (showNamedConstAlt (n + 1) <$> xs) ++
                 maybe "" (\defExp => "\n" ++ indent (n + 1) "default:\n" ++
                     indent (n + 1) (showNamedCExp (n + 2) defExp)) def
     showNamedCExp n (NmPrimVal fc x) = showConstant x

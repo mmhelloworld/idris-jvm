@@ -1,14 +1,8 @@
 module TTImp.Elab.Ambiguity
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Metadata
-import Core.Normalise
-import Core.Options
 import Core.Unify
-import Core.TT
 import Core.Value
 
 import Idris.REPL.Opts
@@ -18,7 +12,6 @@ import TTImp.Elab.Check
 import TTImp.Elab.Delayed
 import TTImp.TTImp
 
-import Data.List
 import Data.String
 import Data.Vect
 
@@ -46,9 +39,9 @@ expandAmbigName mode nest env orig args (IVar fc x) exp
           Nothing => do
              defs <- get Ctxt
              case defined x env of
-                  Just _ =>
+                  Just (MkIsDefined {idx} _ _) =>
                     if isNil args || notLHS mode
-                       then do log "elab.ambiguous" 20 $ "Defined in env " ++ show x
+                       then do log "elab.ambiguous" 20 $ "Defined in env \{show x}[\{show idx}]"
                                pure $ orig
                        else pure $ IMustUnify fc VarApplied orig
                   Nothing =>

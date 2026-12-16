@@ -2,14 +2,11 @@ module Core.Coverage
 
 import Core.Case.CaseTree
 import Core.Case.Util
-import Core.Context
 import Core.Context.Log
 import Core.Env
 import Core.Normalise
-import Core.TT
 import Core.Value
 
-import Data.List
 import Data.Maybe
 import Data.String
 
@@ -17,7 +14,6 @@ import Libraries.Data.NameMap
 import Libraries.Data.NatSet
 import Libraries.Data.String.Extra
 import Libraries.Data.List.SizeOf
-import Libraries.Data.SnocList.SizeOf
 import Libraries.Text.PrettyPrint.Prettyprinter
 
 %default covering
@@ -39,8 +35,14 @@ conflictMatch ((x, tm) :: ms) = conflictArgs x tm ms || conflictMatch ms
     clash (PrimVal {}) (Ref _ t _) = if isJust (isCon t) then Distinct else Incomparable
     clash (Ref _ t _) (TType {})   = if isJust (isCon t) then Distinct else Incomparable
     clash (TType {}) (Ref _ t _)   = if isJust (isCon t) then Distinct else Incomparable
+    clash (Ref _ t _) (Bind _ _ (Pi {}) _) = if isJust (isCon t) then Distinct else Incomparable
+    clash (Bind _ _ (Pi {}) _) (Ref _ t _) = if isJust (isCon t) then Distinct else Incomparable
     clash (TType {}) (PrimVal {})  = Distinct
     clash (PrimVal {}) (TType {})  = Distinct
+    clash (Bind _ _ (Pi {}) _) (PrimVal {}) = Distinct
+    clash (PrimVal {}) (Bind _ _ (Pi {}) _) = Distinct
+    clash (TType {}) (Bind _ _ (Pi {}) _) = Distinct
+    clash (Bind _ _ (Pi {}) _) (TType {}) = Distinct
     clash _ _ = Incomparable
 
     findN : Nat -> Term vars -> Bool
@@ -338,18 +340,25 @@ buildArgs fc defs known not ps Impossible
 export
 getMissing : {vars : _} ->
              {auto c : Ref Ctxt Defs} ->
-             FC -> Name -> CaseTree vars ->
+             FC -> Name -> ClosedTerm ->
+             CaseTree vars ->
              Core (List ClosedTerm)
-getMissing fc n ctree
+getMissing fc n ty ctree
    = do defs <- get Ctxt
         let psIn = map (Ref fc Bound) vars
-        patss <- buildArgs fc defs [] [] psIn ctree
-        let pats = concat patss
+        pats <- buildArgs fc defs [] [] psIn ctree
+        pats <- for pats $ trimArgs defs [<] !(nf defs Env.empty ty)
         unless (null pats) $
-          logC "coverage.missing" 20 $ map (join "\n") $
-            flip traverse pats $ \ pat =>
-              show <$> toFullNames pat
-        pure (map (apply fc (Ref fc Func n)) patss)
+          logC "coverage.missing" 20 $ map unlines $
+            for pats $ map show . toFullNames
+        pure (map (apply fc (Ref fc Func n)) pats)
+  where
+    trimArgs : Defs ->
+               SnocList ClosedTerm -> ClosedNF ->
+               List ClosedTerm -> Core (List ClosedTerm)
+    trimArgs defs acc (NBind _ n (Pi {}) sc) (x :: xs)
+        = trimArgs defs (acc :< x) !(sc defs $ toClosure defaultOpts Env.empty x) xs
+    trimArgs _ acc _ _ = pure $ toList acc
 
 -- For the given name, get the names it refers to which are not themselves
 -- covering.
@@ -363,7 +372,7 @@ getNonCoveringRefs fc n
         Just d <- lookupCtxtExact n (gamma defs)
            | Nothing => undefinedName fc n
         let ds = mapMaybe noAssert (toList (refersTo d))
-        let cases = filter isCase !(traverse toFullNames ds)
+        let cases = filter isCase !(toFullNames ds)
 
         -- Case blocks aren't recursive, so we're safe!
         cbad <- traverse (getNonCoveringRefs fc) cases
@@ -430,22 +439,28 @@ eraseApps {vs} tm
 -- because we've already got it. Ignore anything in erased position.
 clauseMatches : {vars : _} ->
                 {auto c : Ref Ctxt Defs} ->
-                Env Term vars -> Term vars ->
+                (erase : Bool) -> Env Term vars -> Term vars ->
                 ClosedTerm -> Core Bool
-clauseMatches env tm trylhs
-    = let lhs = !(eraseApps (close (getLoc tm) "cov" env tm)) in
-          pure $ match !(toResolvedNames lhs) !(toResolvedNames trylhs)
+clauseMatches erase env tm trylhs
+    = do let lhs = close (getLoc tm) "cov" env tm
+         lhs <- if erase
+                   then eraseApps lhs
+                   else pure lhs
+         pure $ match !(toResolvedNames lhs) !(toResolvedNames trylhs)
 
 export
 checkMatched : {auto c : Ref Ctxt Defs} ->
-               List Clause -> ClosedTerm -> Core (Maybe ClosedTerm)
-checkMatched cs ulhs
+               (erase : Bool) -> List Clause -> ClosedTerm -> Core (Maybe ClosedTerm)
+checkMatched erase cs ulhs
     = do logTerm "coverage" 5 "Checking coverage for" ulhs
          logC "coverage" 10 $ pure $ "(raw term: " ++ show !(toFullNames ulhs) ++ ")"
-         ulhs <- eraseApps ulhs
-         logTerm "coverage" 5 "Erased to" ulhs
+         ulhs <- if erase
+                    then do ulhs <- eraseApps ulhs
+                            logTerm "coverage" 5 "Erased to" ulhs
+                            pure ulhs
+                    else pure ulhs
          logC "coverage" 5 $ do
-            cs <- traverse toFullNames cs
+            cs <- toFullNames cs
             pure $ "Against clauses:\n" ++
                    (show $ indent 2 $ vcat $ map (pretty . show) cs)
          tryClauses cs ulhs
@@ -455,7 +470,7 @@ checkMatched cs ulhs
         = do logTermNF "coverage" 10 "Nothing matches" Env.empty ulhs
              pure $ Just ulhs
     tryClauses (MkClause env lhs _ :: cs) ulhs
-        = if !(clauseMatches env lhs ulhs)
+        = if !(clauseMatches erase env lhs ulhs)
              then do logTermNF "coverage" 10 "Yes" env lhs
                      pure Nothing -- something matches, discared it
              else do logTermNF "coverage" 10 "No match" env lhs

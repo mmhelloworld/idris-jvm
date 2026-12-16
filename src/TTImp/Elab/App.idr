@@ -1,13 +1,8 @@
 module TTImp.Elab.App
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Metadata
-import Core.Normalise
 import Core.Unify
-import Core.TT
 import Core.Value
 
 import Idris.REPL.Opts
@@ -18,9 +13,9 @@ import TTImp.Elab.Dot
 import TTImp.TTImp
 
 import Data.List
-import Data.SnocList
 import Data.Maybe
 
+import Libraries.Data.List.Extra
 import Libraries.Data.NatSet
 import Libraries.Data.VarSet
 import Libraries.Data.WithDefault
@@ -566,22 +561,25 @@ mutual
                           fntm fnty (n, 1 + argpos) expargs autoargs namedargs kr expty
 
   export
-  findNamed : Name -> List (Name, RawImp) -> Maybe ((Name, RawImp), List (Name, RawImp))
-  findNamed n l = case partition ((== n) . fst) l of
-                       (x :: xs, ys) => Just (x, (xs ++ ys))
-                       _ => Nothing
+  findNamed : Name -> List (Name, a) -> Maybe ((Name, a), List (Name, a))
+  findNamed n = findAndDeleteBy $ (== n) . fst
 
   export
-  findBindAllExpPattern : List (Name, RawImp) -> Maybe RawImp
+  findBindAllExpPattern : List (Name, a) -> Maybe a
   findBindAllExpPattern = lookup (UN Underscore)
 
   isImplicitAs : RawImp -> Bool
   isImplicitAs (IAs _ _ UseLeft _ (Implicit {})) = True
   isImplicitAs _ = False
 
+  export
   isBindAllExpPattern : Name -> Bool
   isBindAllExpPattern (UN Underscore) = True
   isBindAllExpPattern _ = False
+
+  export
+  filterBindAllExpPattern : List (Name, a) -> List (Name, a)
+  filterBindAllExpPattern = filter (not . isBindAllExpPattern . fst)
 
   -- Check an application of 'fntm', with type 'fnty' to the given list
   -- of explicit and implicit arguments.
@@ -631,7 +629,7 @@ mutual
            _ =>
              do defs <- get Ctxt
                 if all isImplicitAs (autoargs
-                                      ++ map snd (filter (not . isBindAllExpPattern . fst) namedargs))
+                                      ++ map snd (filterBindAllExpPattern namedargs))
                                                                     -- Only non-user implicit `as` bindings added by
                                                                     -- the compiler are allowed here
                    then -- We are done

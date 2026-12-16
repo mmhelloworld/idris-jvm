@@ -6,7 +6,7 @@ public final class Console {
     }
 
     public static void printString(String string) {
-        Runtime.STDOUT.writeLine(string);
+        OrderedOutput.print(Runtime.STDOUT, string);
     }
 
     public static String getString() {
@@ -16,7 +16,7 @@ public final class Console {
     }
 
     public static void putChar(char c) {
-        Runtime.STDOUT.writeChar(c);
+        OrderedOutput.print(Runtime.STDOUT, String.valueOf(c));
     }
 
     public static char getChar() {

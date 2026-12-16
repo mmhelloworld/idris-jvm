@@ -306,10 +306,16 @@ record BuildState where
   constructor MkBuildState
   waiting : List Job
   built : StringMap ()
-  -- result of the module that determines the outcome: the first one in the
-  -- build order that failed if there is one, or else the last one
-  outcome : Maybe (Nat, Either Error (List Error), FinalState)
-  failed : Bool
+  -- the first module in the build order that has failed
+  firstFailure : Maybe Nat
+  -- result of the module that a serial build would have ended with: the first
+  -- failure if there is one, or else the last module
+  outcome : Maybe (Either Error (List Error), FinalState)
+
+-- Building goes on after a failure for modules that come earlier in the build
+-- order: a serial build would have built them, and may have failed there
+isNeeded : BuildState -> Nat -> Bool
+isNeeded st num = maybe True (num <) st.firstFailure
 
 mkJobs : List BuildMod -> List Job
 mkJobs mods = fst $ foldr addJob ([], empty) (zip [1 .. length mods] mods)
@@ -330,7 +336,8 @@ mkJobs mods = fst $ foldr addJob ([], empty) (zip [1 .. length mods] mods)
 -- Take the job with the most work depending on it out of those that can start
 nextJob : BuildState -> Maybe (Job, List Job)
 nextJob st
-    = do let ready = filter (all (\n => isJust (lookup n st.built)) . needs) st.waiting
+    = do let canStart = \j => isNeeded st j.num && all (\n => isJust (lookup n st.built)) j.needs
+         let ready = filter canStart st.waiting
          job <- foldl higher Nothing ready
          pure (job, filter (\j => j.num /= job.num) st.waiting)
   where
@@ -341,7 +348,8 @@ nextJob st
 ||| Build modules on several threads. Building a module starts from a clean
 ||| context and gets everything about its imports from their TTC files, so a
 ||| module can be built as soon as the modules it imports have been. Each worker
-||| has its own copy of the compiler state.
+||| has its own copy of the compiler state. Output and result are those of a
+||| serial build.
 buildModsParallel : {auto c : Ref Ctxt Defs} ->
                     {auto m : Ref MD Metadata} ->
                     {auto s : Ref Syn SyntaxInfo} ->
@@ -351,18 +359,19 @@ buildModsParallel : {auto c : Ref Ctxt Defs} ->
 buildModsParallel fc workers mods
     = do -- Workers would race to create directories that they have in common
          traverse_ (makeBuildDirectory . buildNS) mods
-         st <- coreLift $ newIORef (MkBuildState (mkJobs mods) empty Nothing False)
+         st <- coreLift $ newIORef (MkBuildState (mkJobs mods) empty Nothing Nothing)
          mutex <- coreLift makeMutex
          changed <- coreLift makeCondition
+         output <- coreLift orderedOutput
          defs <- get Ctxt
          syn <- get Syn
          ropts <- get ROpts
          md <- get MD
-         let work = worker st mutex changed (MkFinalState defs md syn ropts)
+         let work = worker st mutex changed output (MkFinalState defs md syn ropts)
          threads <- coreLift $ for (List.replicate (minus workers 1) ()) $ \_ => startWorker work
          coreLift work
          coreLift $ traverse_ awaitWorker threads
-         Just (_, result, final) <- outcome <$> coreLift (readIORef st)
+         Just (result, final) <- outcome <$> coreLift (readIORef st)
              | Nothing => pure []
          put Ctxt final.defs
          put MD final.metadata
@@ -373,27 +382,28 @@ buildModsParallel fc workers mods
     len : Nat
     len = length mods
 
-    decides : Nat -> (failed : Bool) -> BuildState -> Bool
-    decides num True st = not st.failed || maybe True (\best => num < fst best) st.outcome
-    decides num False st = not st.failed && num == len
+    failed : Either Error (List Error) -> Bool
+    failed = either (const True) isCons
 
     finish : IORef BuildState -> Job -> Either Error (List Error) -> FinalState -> IO ()
     finish st job result final
-        = do let failed = either (const True) isCons result
-             old <- readIORef st
-             let outcome' = if decides job.num failed old
-                               then Just (job.num, result, final)
+        = do old <- readIORef st
+             let firstFailure' = if failed result && isNeeded old job.num
+                                    then Just job.num
+                                    else old.firstFailure
+             let outcome' = if fromMaybe len firstFailure' == job.num
+                               then Just (result, final)
                                else old.outcome
              writeIORef st (MkBuildState old.waiting
                                          (insert (show (buildNS job.mod)) () old.built)
-                                         outcome'
-                                         (old.failed || failed))
+                                         firstFailure'
+                                         outcome')
 
     -- Wait for something to do. The caller has to hold the mutex.
     claim : IORef BuildState -> Mutex -> Condition -> IO (Maybe Job)
     claim st mutex changed
         = do now <- readIORef st
-             if now.failed || isNil now.waiting
+             if not (any (isNeeded now . num) now.waiting)
                 then pure Nothing
                 else case nextJob now of
                           Just (job, rest) => do writeIORef st ({ waiting := rest } now)
@@ -401,18 +411,18 @@ buildModsParallel fc workers mods
                           Nothing => do conditionWait changed mutex
                                         claim st mutex changed
 
-    worker : IORef BuildState -> Mutex -> Condition -> FinalState -> IO ()
-    worker st mutex changed init
+    worker : IORef BuildState -> Mutex -> Condition -> OrderedOutput -> FinalState -> IO ()
+    worker st mutex changed output init
         = do mutexAcquire mutex
              job <- claim st mutex changed
              mutexRelease mutex
              whenJust job $ \job =>
-               do (result, final) <- build job
+               do (result, final) <- withOutputOf output job.num (failed . fst) (build job)
                   mutexAcquire mutex
                   finish st job result final
                   conditionBroadcast changed
                   mutexRelease mutex
-                  worker st mutex changed init
+                  worker st mutex changed output init
       where
         build : Job -> IO (Either Error (List Error), FinalState)
         build job
@@ -433,7 +443,11 @@ buildInOrder : {auto c : Ref Ctxt Defs} ->
                FC -> List BuildMod -> Core (List Error)
 buildInOrder fc mods
     = do jobs <- coreLift $ idrisGetEnv "IDRIS2_BUILD_JOBS"
-         let workers = min (length mods) (fromMaybe 1 (parsePositive =<< jobs))
+         -- IDE mode may write to a socket, which `OrderedOutput` doesn't cover
+         let maxWorkers = case idemode !(get ROpts) of
+                               REPL _ => fromMaybe 1 (parsePositive =<< jobs)
+                               IDEMode {} => 1
+         let workers = min (length mods) maxWorkers
          if workers > 1
             then buildModsParallel fc workers mods
             else buildMods fc 1 (length mods) mods

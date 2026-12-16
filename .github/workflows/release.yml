@@ -61,6 +61,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
 
+      # release:prepare built the new version with the previous release, so that
+      # binary lacks the new version's own code generation improvements. Boot
+      # release:perform from it, so that what we publish is self-hosted.
+      - name: Use new version as the boot compiler
+        env:
+          NEW_VERSION: ${{ github.event.inputs.release-version }}
+        run: |
+          NEW_HOME="$HOME/bin/idris2-$NEW_VERSION"
+          unzip -q "idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$HOME/bin"
+          IDRIS2_PREFIX="$NEW_HOME/env" "$NEW_HOME/exec/idris2" --version
+          echo "$NEW_HOME/exec" >> "$GITHUB_PATH"
+          echo "IDRIS2_PREFIX=$NEW_HOME/env" >> "$GITHUB_ENV"
+          echo "PREFIX=$NEW_HOME/env" >> "$GITHUB_ENV"
+
       - name: Set up JDK
         uses: actions/setup-java@v5
         with:
@@ -84,10 +98,12 @@ jobs:
         # release:prepare already created and pushed the v<version> tag, so
         # attach the zip to that tag instead of recreating a rolling "latest"
         # tag, which replaced the previous release on every run.
+        # The zip comes from release:perform's checkout: that is the self-hosted
+        # build, the same one published to Maven Central.
         run: |
           gh release create "v${{ github.event.inputs.release-version }}" \
             --title "Release ${{ github.event.inputs.release-version }}" \
             --notes "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for the changes in this release." \
-            idris-jvm-compiler/target/idris2-*.zip
+            target/checkout/idris-jvm-compiler/target/idris2-*.zip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

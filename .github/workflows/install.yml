@@ -53,7 +53,7 @@ jobs:
           NEW_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
           echo "$HOME/bin/idris2-current/idris2-$NEW_VERSION/exec" >> "$GITHUB_PATH"
           echo IDRIS2_PREFIX="$HOME/bin/idris2-current/idris2-$NEW_VERSION/env" >> "$GITHUB_ENV"
-          echo PREFIX="$IDRIS2_PREFIX" >> "$GITHUB_ENV"
+          echo PREFIX="$HOME/bin/idris2-current/idris2-$NEW_VERSION/env" >> "$GITHUB_ENV"
 
       - name: Self host
         run: mvn -B clean install -Dinteractive= -Didris.tests=only=jvm
@@ -111,7 +111,7 @@ jobs:
         run: |
           echo "$HOME/bin/idris2-current/exec" >> $GITHUB_PATH
           echo IDRIS2_PREFIX="$HOME/bin/idris2-current/env" >> "$GITHUB_ENV"
-          echo PREFIX="$IDRIS2_PREFIX" >> "$GITHUB_ENV"
+          echo PREFIX="$HOME/bin/idris2-current/env" >> "$GITHUB_ENV"
 
       - name: Self host
         run: mvn -B clean install -Dinteractive= -Didris.tests=only=jvm

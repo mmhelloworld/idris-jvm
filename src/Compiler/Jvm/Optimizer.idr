@@ -105,8 +105,8 @@ export
 functionSourceFile : {auto stateRef: Ref AsmState AsmState} -> Core String
 functionSourceFile = do
     functionClassName <- getClassName
-    let leaf = last $ split (== '/') functionClassName
-    pure $ if elem '$' (unpack leaf) || leaf == "JvmMain"
+    let leaf = simpleClassName functionClassName
+    pure $ if indexOf leaf (cast '$') >= 0 || leaf == "JvmMain"
         then ""
         else (if "M_" `isPrefixOf` leaf then substr 2 (length leaf) leaf else leaf) ++ ".idr"
 
@@ -2480,8 +2480,9 @@ rewriteSpecCalls log plan = go where
     go (NmApp fc (NmRef nfc orig) args) =
       let args'  = go <$> args
           chosen = fromMaybe orig $ do
-                     fnType <- lookupSiteType fc orig
+                     -- most callees have no specs: check that before searching the log
                      specs  <- SortedMap.lookup orig plan
+                     fnType <- lookupSiteType fc orig
                      spec   <- find (\s => s.type.parameterTypes == fnType.parameterTypes) specs
                      pure spec.name
       in NmApp fc (NmRef nfc chosen) args'

@@ -3,11 +3,10 @@ package io.github.mmhelloworld.idrisjvm.assembler;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 
-import static java.util.Map.Entry.comparingByValue;
+import static java.util.Comparator.comparingInt;
 
 /**
  * Accumulates variable indices and types while walking a scope's parent chain
@@ -16,27 +15,32 @@ import static java.util.Map.Entry.comparingByValue;
  * the O(n) Map.containsValue index check with a HashSet lookup.
  */
 public final class VariableMerger {
-    private final Map<String, Integer> mergedIndices = new TreeMap<>();
-    private final Set<Integer> usedIndices = new HashSet<>();
-    private final Map<String, Integer> firstIndexByName = new HashMap<>();
-    private final Map<String, Object> firstTypeByName = new HashMap<>();
+    private static final class Variable {
+        private final String name;
+        private Integer firstIndex;
+        private Integer mergedIndex;
+        private Object firstType;
 
-    public void mergeScope(Map<String, Integer> variableIndices, Map<String, Object> variableTypes) {
-        for (Entry<String, Integer> entry : variableIndices.entrySet()) {
-            String name = entry.getKey();
-            Integer index = entry.getValue();
-            if (!mergedIndices.containsKey(name) && !usedIndices.contains(index)) {
-                mergedIndices.put(name, index);
-                usedIndices.add(index);
-            }
-            firstIndexByName.putIfAbsent(name, index);
-        }
-        for (Entry<String, Object> entry : variableTypes.entrySet()) {
-            firstTypeByName.putIfAbsent(entry.getKey(), entry.getValue());
+        private Variable(String name) {
+            this.name = name;
         }
     }
 
+    private final Map<String, Variable> variables = new HashMap<>();
+    private final Set<Integer> usedIndices = new HashSet<>();
+
+    public void mergeScope(Map<String, Integer> variableIndices, Map<String, Object> variableTypes) {
+        variableIndices.forEach(this::addIndex);
+        variableTypes.forEach(this::addType);
+    }
+
     public Map<String, Integer> getMergedIndices() {
+        var mergedIndices = new TreeMap<String, Integer>();
+        for (var variable : variables.values()) {
+            if (variable.mergedIndex != null) {
+                mergedIndices.put(variable.name, variable.mergedIndex);
+            }
+        }
         return mergedIndices;
     }
 
@@ -47,14 +51,30 @@ public final class VariableMerger {
      * opaquely; used when no scope in the chain has a type for the name.
      */
     public Map<Integer, Object> getMergedTypesByIndex(Object unknownType) {
-        Map<Integer, Object> typesByIndex = new TreeMap<>();
-        mergedIndices.entrySet().stream()
-            .sorted(comparingByValue())
-            .forEachOrdered(entry -> {
-                String name = entry.getKey();
-                typesByIndex.putIfAbsent(firstIndexByName.get(name),
-                    firstTypeByName.getOrDefault(name, unknownType));
-            });
+        var typesByIndex = new TreeMap<Integer, Object>();
+        // Merged indices are unique, so this order does not depend on the map's
+        variables.values().stream()
+            .filter(variable -> variable.mergedIndex != null)
+            .sorted(comparingInt(variable -> variable.mergedIndex))
+            .forEachOrdered(variable -> typesByIndex.putIfAbsent(variable.firstIndex,
+                variable.firstType == null ? unknownType : variable.firstType));
         return typesByIndex;
+    }
+
+    private void addIndex(String name, Integer index) {
+        var variable = variables.computeIfAbsent(name, Variable::new);
+        if (variable.mergedIndex == null && usedIndices.add(index)) {
+            variable.mergedIndex = index;
+        }
+        if (variable.firstIndex == null) {
+            variable.firstIndex = index;
+        }
+    }
+
+    private void addType(String name, Object type) {
+        var variable = variables.computeIfAbsent(name, Variable::new);
+        if (variable.firstType == null) {
+            variable.firstType = type;
+        }
     }
 }

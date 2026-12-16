@@ -199,9 +199,12 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
   that. CPU time grows by about 20% at 4 workers. The TTCs must stay identical
   to those of a serial build: `diff -rq` the two `build/ttc` directories.
 - Full builds (`--build idris2.ipkg`, one or two runs each): Chez compiling
-  itself 152s (typecheck 114 + codegen 38); JVM compiling itself 271s serial
-  (205 + 66) and 148s with 4 workers (82 + 66). Both generating Chez code from
-  the same upstream source: Chez 152s, JVM 219s serial and 111s with 4 workers.
+  itself 151s (typecheck 113 + codegen 38); JVM compiling itself 249s serial
+  (203 + 46) and 127-128s with 4 workers (80 + 47). Both generating Chez code
+  from the same upstream source: Chez 151s, JVM 110s with 4 workers.
+- `--timing 3` shows the phases of JVM code generation and how many functions
+  each inference round visits. Changes there that aren't meant to change the
+  output should leave the class files byte-identical.
 
 ## Files
 

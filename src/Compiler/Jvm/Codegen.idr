@@ -3410,9 +3410,10 @@ buildSpecialisationPlan
   -> (programName: String)
   -> SortedMap String NamedDef
   -> SortedMap String (Ref AsmState AsmState)
+  -> (revDeps : SortedMap Name (SortedSet Name))
   -> List Name
   -> Core (SpecialisationPlan, ConSpecialisationPlan)
-buildSpecialisationPlan programName defs stateRefs reachable = iterate
+buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
   where
     alreadySpecFor : List SpecialisedSignature -> InferredFunctionType -> Bool
     alreadySpecFor existing (MkInferredFunctionType retType params) = any (\s => s.type.parameterTypes == params && s.type.returnType == retType) existing
@@ -4146,12 +4147,11 @@ buildSpecialisationPlan programName defs stateRefs reachable = iterate
         [] => pure ps
         _ => do
           let names = filter (\n => SortedSet.contains n dirty) reachable
-          (ps', effects) <- scan ps names
+          (ps', effects) <- logTime 3 ("JVM: Plan round, " ++ show (length names) ++ " functions") $ scan ps names
           iterate' revDeps (nextDirty revDeps ps' effects) ps'
 
     iterate : Core Plans
     iterate = do
-      let revDeps = buildReverseDeps defs reachable
       ps <- iterate' revDeps (SortedSet.fromList reachable) emptyPlanState
       pure (ps.funPlan, ps.conPlan)
 
@@ -4195,9 +4195,10 @@ computeNaturalConsLive : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInf
                      -> SortedMap String (Ref AsmState AsmState)
                      -> SpecialisationPlan
                      -> ConSpecialisationPlan
+                     -> (revDeps : SortedMap Name (SortedSet Name))
                      -> List Name -> (roots : SortedSet Name)
                      -> Core (SortedSet Name, SortedSet Name)
-computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
+computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- `loop` grows the live FUNCTION set incrementally and returns it
     -- (alongside `natLive`) — the converged reachability closure over the
     -- rewritten graph, used by emission to drop dead functions (natural
@@ -4207,8 +4208,8 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
     -- where-block nullary bindings are lambda-lifted and would recompute
     -- per reference.
     let narrowables = conPlanNarrowableClassesOf conPlan
-    in loop narrowables (buildReverseDeps defs reachable) (SortedSet.fromList reachable)
-         SortedSet.empty SortedMap.empty SortedMap.empty roots
+    in loop narrowables reverseDeps (SortedSet.fromList reachable)
+         SortedSet.empty SortedSet.empty SortedMap.empty SortedMap.empty roots
   where
     slotMatch : InferredType -> InferredType -> Bool
     slotMatch spec arg =
@@ -4227,26 +4228,37 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
          then Nothing
          else Just name
 
-    -- Drain a function's inference and report (a) its construction sites and
-    -- (b) the names its REWRITTEN body references (call heads + first-class
+    -- Constructors whose natural class some of the sites need.  The logs of
+    -- natural functions accumulate over all rounds and mostly repeat the same
+    -- few constructors, so skip those already known before matching specs.
+    naturalConsOf : List (FC, Name, ConInfo, Maybe Int, List InferredType) -> SortedSet Name
+    naturalConsOf = foldl add SortedSet.empty
+      where
+        add : SortedSet Name -> (FC, Name, ConInfo, Maybe Int, List InferredType) -> SortedSet Name
+        add acc (_, name, _, _, paramTypes) =
+          if SortedSet.contains name acc then acc
+          else maybe acc (\n => SortedSet.insert n acc) (needsNatural (name, paramTypes))
+
+    -- Drain a function's inference and report (a) the constructors it needs the
+    -- natural class of and (b) the names its REWRITTEN body references (call heads + first-class
     -- `NmRef`s) — the latter feed the liveness set.  `refsExp` also collects
     -- constructor names; harmless, since liveness is queried by function name.
     drain : {auto stateRef : Ref AsmState AsmState} -> InferredFunctionType
-         -> NamedDef -> Core (List (Name, List InferredType), SortedSet Name)
+         -> NamedDef -> Core (SortedSet Name, SortedSet Name)
     drain initialFunctionType def = do
       inferFunctionType (Just initialFunctionType) def
       inferDef
       log <- getConSiteLog
       body <- optimizedBody <$> getCurrentFunction
-      pure (map (\(_, n, _, _, ts) => (n, ts)) log, refsExp SortedSet.empty body)
+      pure (naturalConsOf log, refsExp SortedSet.empty body)
 
-    -- A per-function "node" of the rewritten call graph: (function name, its
-    -- construction sites, the names its rewritten body references).  Both
+    -- A per-function "node" of the rewritten call graph: (function name, the
+    -- natural constructors it needs, the names its rewritten body references).  Both
     -- natural functions and specs are nodes; the name is the site ORIGIN so
     -- `loop` can drop sites in dead (unreachable) functions.
     gatherForSpec : (narrowables : SortedSet String) -> SortedSet Name -> NamedDef -> SortedMap String (List CallbackSlot)
                  -> SpecialisedSignature
-                 -> Core (Name, List (Name, List InferredType), SortedSet Name, Bool)
+                 -> Core (Name, SortedSet Name, SortedSet Name, Bool)
     gatherForSpec narrowables current def cbSigs (MkSpecialisedSig specName specDef specType) = do
       let specParams = specType.parameterTypes
       let arity = case def of
@@ -4269,7 +4281,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
       pure (specName, sites, refs, maybe True (/= specType') prevSpecType)
 
     gatherFor : (narrowables : SortedSet String) -> SortedSet Name -> Name
-             -> Core (List (Name, List (Name, List InferredType), SortedSet Name), Bool)
+             -> Core (List (Name, SortedSet Name, SortedSet Name), Bool)
     gatherFor narrowables current name = do
       let nameStr = jvmSimpleName name
       let Just asmStateRef = SortedMap.lookup nameStr stateRefs
@@ -4290,9 +4302,9 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
       pure (nodes, finalType /= initialFunctionType || any (\(_, _, _, c) => c) specResults)
 
     onePass : (narrowables : SortedSet String) -> SortedSet Name -> List Name
-           -> Core (List (Name, List (Name, List InferredType), SortedSet Name), List Name)
+           -> Core (List (Name, SortedSet Name, SortedSet Name), List Name)
     onePass narrowables current names = do
-      results <- the (Core (List (List (Name, List (Name, List InferredType), SortedSet Name), Maybe Name))) $
+      results <- the (Core (List (List (Name, SortedSet Name, SortedSet Name), Maybe Name))) $
                    traverse (\n => do (nodes, tyCh) <- gatherFor narrowables current n
                                       pure (nodes, if tyCh then Just n else Nothing))
                             names
@@ -4327,8 +4339,25 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
     sameSet : SortedSet Name -> SortedSet Name -> Bool
     sameSet xs ys = SortedSet.toList xs == SortedSet.toList ys
 
+    contributionOf : SortedMap Name (SortedSet Name) -> List Name -> SortedSet Name
+    contributionOf consByFn names =
+      unionAll (mapMaybe (\n => SortedMap.lookup n consByFn) names)
+
+    -- Functions whose last drain may be out of date after `names` were drained
+    -- and changed the types of `typeChanged`.  With the plans fixed, a drain
+    -- reads the function's own type, the types of the functions its body
+    -- references, and whether the constructors its body matches on are
+    -- natural-live; the last is up to the caller, who knows the new ones.
+    -- Order within the round is ignored, which can only add functions.
+    staleAfter : SortedMap Name (SortedSet Name) -> (stale : SortedSet Name)
+              -> (names : List Name) -> (typeChanged : List Name) -> SortedSet Name
+    staleAfter revDeps stale names typeChanged =
+      let remaining = SortedSet.difference stale (SortedSet.fromList names)
+          fromTypes = unionAll (map (revDepsOf revDeps) typeChanged)
+      in SortedSet.union remaining (SortedSet.union fromTypes (SortedSet.fromList typeChanged))
+
     verificationBudget : Nat
-    verificationBudget = 4
+    verificationBudget = 16
 
     -- Verification after the incremental loop converges.  Its type-ripple
     -- gate (`dirtyFromTypes` is dropped in a round with an empty `delta`)
@@ -4338,42 +4367,47 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
     -- every function with the converged state — actually emits.  A natural
     -- judged dead here but still called there is a NoSuchMethodError at
     -- runtime (seen on `checkBindVar$idrisjvm$extr1` in a stage-2 build).
-    -- So re-drain every live function with the converged plans and
-    -- natural-live set, recompute the reachability closure from the roots
-    -- over the fresh refs, and repeat while a pass still changes a type,
-    -- the live set or the natural-live set: the last pass then produces
-    -- exactly the inference final assembly reproduces.  The budget bounds
-    -- the work; on exhausting it, keep the UNION of the live sets — a
-    -- superset only emits an extra natural method, never drops a called one.
-    verify : Nat -> (narrowables : SortedSet String) -> SortedSet Name
-          -> SortedMap Name (List (Name, List InferredType)) -> SortedMap Name (SortedSet Name)
+    -- So re-drain the live functions whose last drain is out of date until
+    -- there are none: every live function was then last drained with exactly
+    -- the state final assembly uses.  The budget bounds the work; on
+    -- exhausting it, keep the UNION of the live sets — a superset only emits
+    -- an extra natural method, never drops a called one.
+    verify : Nat -> (narrowables : SortedSet String) -> SortedMap Name (SortedSet Name)
+          -> (stale : SortedSet Name) -> SortedSet Name
+          -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
           -> SortedSet Name -> Core (SortedSet Name, SortedSet Name)
-    verify Z _ current _ _ liveFns = pure (current, liveFns)
-    verify (S k) narrowables current sitesByFn refsByFn liveFns = do
-      let names = filter (isLiveNode liveFns) reachable
-      (nodes, typeChanged) <- onePass narrowables current names
-      let sitesByFn' = foldl (\m, (node, sites, _) => SortedMap.insert node sites m) sitesByFn nodes
-      let refsByFn'  = foldl (\m, (node, _, refs) => SortedMap.insert node refs m) refsByFn nodes
-      let liveFns' = growReachable roots refsByFn' (SortedSet.toList roots)
-      let contribSites = SortedSet.toList liveFns' >>= \n => fromMaybe [] (SortedMap.lookup n sitesByFn')
-      let merged = SortedSet.union current (SortedSet.fromList (mapMaybe needsNatural contribSites))
-      let stable = isNil typeChanged && sameSet merged current && sameSet liveFns' liveFns
-      if stable
-        then pure (current, liveFns)
-        else if k == Z
-          then pure (merged, SortedSet.union liveFns liveFns')
-          else verify k narrowables merged sitesByFn' refsByFn' liveFns'
+    verify Z _ _ _ current _ _ liveFns = pure (current, liveFns)
+    verify (S k) narrowables revDeps stale current consByFn refsByFn liveFns =
+      case filter (\n => SortedSet.contains n stale && isLiveNode liveFns n) reachable of
+        [] => pure (current, liveFns)
+        names => do
+          (nodes, typeChanged) <- logTime 3 ("JVM: Verification round, " ++ show (length names) ++ " functions") $
+                                    onePass narrowables current names
+          let sameRefs = all (\(node, _, refs) => maybe False (sameSet refs) (SortedMap.lookup node refsByFn)) nodes
+          let consByFn' = foldl (\m, (node, cons, _) => SortedMap.insert node cons m) consByFn nodes
+          let refsByFn' = foldl (\m, (node, _, refs) => SortedMap.insert node refs m) refsByFn nodes
+          let liveFns' = if sameRefs
+                           then liveFns
+                           else growReachable roots refsByFn' (SortedSet.toList roots)
+          let contribution = contributionOf consByFn' (SortedSet.toList liveFns')
+          let delta = filter (\n => not (SortedSet.contains n current)) (SortedSet.toList contribution)
+          let merged = SortedSet.union current contribution
+          let stale' = SortedSet.union (staleAfter revDeps stale names typeChanged)
+                                       (unionAll (map (revDepsOf revDeps) delta))
+          if k == Z
+            then pure (merged, SortedSet.union liveFns liveFns')
+            else verify k narrowables revDeps stale' merged consByFn' refsByFn' liveFns'
 
     -- Worklist fixpoint with PERSISTENT per-node state, processed
     -- INCREMENTALLY.  Draining re-runs only dirty functions: (a) one whose
     -- referenced constructor became natural-live (its `inferConCaseExpr`
     -- narrowing gate flips off), or (b) one referencing a function whose
-    -- inferred type changed.  `sitesByFn`/`refsByFn` accumulate the full
+    -- inferred type changed.  `consByFn`/`refsByFn` accumulate the full
     -- graph; `liveFns` (the reachability closure from the roots) and the
     -- natural-live set are grown incrementally rather than recomputed each
     -- round — `needsNatural` is a pure function of a site and the fixed
     -- `conPlan`, so a site's verdict never changes, and reachability only
-    -- grows.  Each round contributes `needsNatural` for the sites of the
+    -- grows.  Each round contributes the natural constructors of the
     -- nodes TOUCHED this round: re-drained dirty nodes that are live, plus
     -- newly-live nodes.  Contributions are UNIONed (never removed) — once a
     -- constructor is observed natural-live in a LIVE body it stays live,
@@ -4383,16 +4417,21 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
     -- (The full-graph rescan this replaced made `naturalConsLive` ~50% of
     -- the build.)
     loop : (narrowables : SortedSet String)
-        -> SortedMap Name (SortedSet Name) -> SortedSet Name -> SortedSet Name
-        -> SortedMap Name (List (Name, List InferredType)) -> SortedMap Name (SortedSet Name)
+        -> SortedMap Name (SortedSet Name) -> (dirty : SortedSet Name) -> (stale : SortedSet Name)
+        -> SortedSet Name -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
         -> SortedSet Name -> Core (SortedSet Name, SortedSet Name)
-    loop narrowables revDeps dirty current sitesByFn refsByFn liveFns =
+    loop narrowables revDeps dirty stale current consByFn refsByFn liveFns =
       case SortedSet.toList dirty of
-        [] => verify verificationBudget narrowables current sitesByFn refsByFn liveFns
+        [] =>
+          -- `liveFns` only ever grew; leave out what the final rewriting no
+          -- longer reaches
+          let reachedFns = growReachable roots refsByFn (SortedSet.toList roots)
+          in verify verificationBudget narrowables revDeps stale current consByFn refsByFn reachedFns
         _ => do
           let names = filter (\n => SortedSet.contains n dirty) reachable
-          (nodes, typeChanged) <- onePass narrowables current names
-          let sitesByFn' = foldl (\m, (node, sites, _) => SortedMap.insert node sites m) sitesByFn nodes
+          (nodes, typeChanged) <- logTime 3 ("JVM: Liveness round, " ++ show (length names) ++ " functions") $
+                                    onePass narrowables current names
+          let consByFn' = foldl (\m, (node, cons, _) => SortedMap.insert node cons m) consByFn nodes
           let refsByFn'  = foldl (\m, (node, _, refs) => SortedMap.insert node refs m) refsByFn nodes
           -- Grow the live set: reachability can only have gained edges from
           -- the dirty functions that are already live, so re-explore from
@@ -4402,15 +4441,15 @@ computeNaturalConsLive defs stateRefs plan conPlan reachable roots =
           -- dirty-now-live ++ newly-live; a node appearing in both is fine
           -- (the contribution is a set), so no quadratic `nub`.
           let touched = filter (\n => SortedSet.contains n liveFns') names ++ newlyLive
-          let contribSites = touched >>= \n => fromMaybe [] (SortedMap.lookup n sitesByFn')
-          let contribution = SortedSet.fromList (mapMaybe needsNatural contribSites)
+          let contribution = contributionOf consByFn' touched
           let merged = SortedSet.union current contribution
           let delta = filter (\k => not (SortedSet.contains k current)) (SortedSet.toList merged)
           let dirtyFromLive = unionAll (map (revDepsOf revDeps) delta)
           let dirtyFromTypes = if isNil delta
                                  then SortedSet.empty
                                  else unionAll (map (revDepsOf revDeps) typeChanged)
-          loop narrowables revDeps (SortedSet.union dirtyFromLive dirtyFromTypes) merged sitesByFn' refsByFn' liveFns'
+          let stale' = staleAfter revDeps stale names typeChanged
+          loop narrowables revDeps (SortedSet.union dirtyFromLive dirtyFromTypes) stale' merged consByFn' refsByFn' liveFns'
 
 -- For each spec entry with a TCon-family interface, find every sibling
 -- DCon's natural class and register that natural class to implement the
@@ -4567,7 +4606,7 @@ compileToJvmBytecode outputDirectory outputFile term = do
     let nameStrFcDefs = getNameStrFcDef programName <$> nameFcDefs
     fcAndDefinitionsByName <- coreLift $ Map.fromLazyList nameStrFcDefs
     coreLift $ initAsmGlobalState programName fcAndDefinitionsByName
-    nameFcStateRefs <- inferFunctionTypes nameFcDefs
+    nameFcStateRefs <- logTime 2 "JVM: Infer initial types" $ inferFunctionTypes nameFcDefs
     namedDefsByName <- getNamedDefsByName programName nameFcStateRefs
     let exportedNames = mapMaybe (\(n, _, _) => n <$ isNoMangle noMangleMap n) allDefs
     let rootNames = mainFunctionName :: toList exportedNames
@@ -4580,18 +4619,23 @@ compileToJvmBytecode outputDirectory outputFile term = do
     -- every per-def state before ANY inferDef runs, so all inference
     -- passes (plan iteration, naturalConsLive fixpoint, final assembly)
     -- see the same configuration.
-    callbackSigs <- computeCallbackSlotSigs nameFcDefs
+    callbackSigs <- logTime 2 "JVM: Callback signatures" $ computeCallbackSlotSigs nameFcDefs
     traverse_ (\(_, r) => setCallbackSlotSigs {stateRef = r} callbackSigs) (SortedMap.toList stateRefsMap)
-    (plan, conPlan) <- buildSpecialisationPlan programName namedDefsByName stateRefsMap reachable
-    (natLive, liveFns) <- computeNaturalConsLive namedDefsByName stateRefsMap plan conPlan reachable (SortedSet.fromList rootNames)
-    natIfaces <- computeNaturalToTConIfaces programName conPlan namedDefsByName stateRefsMap plan reachable
+    let revDeps = buildReverseDeps namedDefsByName reachable
+    (plan, conPlan) <- logTime 2 "JVM: Specialisation plan" $
+      buildSpecialisationPlan programName namedDefsByName stateRefsMap revDeps reachable
+    (natLive, liveFns) <- logTime 2 "JVM: Live functions and constructors" $
+      computeNaturalConsLive namedDefsByName stateRefsMap plan conPlan revDeps reachable (SortedSet.fromList rootNames)
+    natIfaces <- logTime 2 "JVM: Family interfaces" $
+      computeNaturalToTConIfaces programName conPlan namedDefsByName stateRefsMap plan reachable
     preRegisterSpecs plan
     preRegisterConstructorSpecs conPlan
     preRegisterCallbackInterfaces programName plan callbackSigs
     let reachableNameFcStateRefs = filter (\(n, _, _) => SortedSet.contains n reachableSet) nameFcStateRefs
     let narrowableClasses = conPlanNarrowableClassesOf conPlan
-    assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses namedDefsByName reachableNameFcStateRefs
-    coreLift $ do
+    logTime 2 "JVM: Assemble functions" $
+      assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses namedDefsByName reachableNameFcStateRefs
+    logTime 2 "JVM: Write classes" $ coreLift $ do
         exportDefs $ mapMaybe (getExport noMangleMap . fst) allDefs
         mainAsmState <- AsmState.fromIdrisName mainFunctionName
         let mainFunctionJname = jvmName programName mainFunctionName

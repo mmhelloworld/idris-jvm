@@ -12,6 +12,7 @@ import Libraries.Data.Version
 import Libraries.Utils.Path
 
 import Data.SnocList
+import Data.String
 
 import System.Directory
 
@@ -187,19 +188,44 @@ findLibraryFile fname
       libDirs : List String -> List String
       libDirs = map (\x => x </> "lib")
 
+-- Directories to look for checked modules in: the build directory, then the
+-- extra_dirs
+ttcSearchDirectories : {auto c : Ref Ctxt Defs} -> Core (List String)
+ttcSearchDirectories = [| ttcBuildDirectory :: extraSearchDirectories |]
+
 -- Given a namespace, return the full path to the checked module,
 -- looking first in the build directory then in the extra_dirs
 export
 nsToPath : {auto c : Ref Ctxt Defs} ->
            FC -> ModuleIdent -> Core (Either Error String)
 nsToPath loc ns
-    = do bdir <- ttcBuildDirectory
-         ttcs <- extraSearchDirectories
-         let fnameBase = ModuleIdent.toPath ns
-         let fs = map (\p => cleanPath $ p </> fnameBase <.> "ttc") (bdir :: ttcs)
-         Just f <- firstAvailable fs
+    = do dirs <- ttcSearchDirectories
+         let fname = ModuleIdent.toPath ns <.> "ttc"
+         Just f <- firstAvailable (map (\dir => cleanPath $ dir </> fname) dirs)
             | Nothing => pure (Left (ModuleNotFound loc ns))
          pure (Right f)
+
+-- `nsToPath` for many modules, when the paths are only needed for accessing the
+-- files. Functions on paths parse their arguments, which adds up over every
+-- import of every module, so this finds the directories once and concatenates
+-- strings. The paths are not in the normal form needed for comparing them.
+export
+nsToPlainPaths : {auto c : Ref Ctxt Defs} ->
+                 FC -> List ModuleIdent -> Core (List (Either Error String))
+nsToPlainPaths loc nss
+    = do dirs <- ttcSearchDirectories
+         traverse (findTTC dirs) nss
+  where
+    plainPath : (fname : String) -> (dir : String) -> String
+    plainPath fname "" = fname
+    plainPath fname dir = dir ++ "/" ++ fname
+
+    findTTC : List String -> ModuleIdent -> Core (Either Error String)
+    findTTC dirs ns
+        = do let fname = joinBy "/" (reverse (unsafeUnfoldModuleIdent ns)) ++ ".ttc"
+             Just f <- firstAvailable (map (plainPath fname) dirs)
+                | Nothing => pure (Left (ModuleNotFound loc ns))
+             pure (Right f)
 
 -- Given a namespace, return the path to the source module relative
 -- to the working directory, if the module exists.

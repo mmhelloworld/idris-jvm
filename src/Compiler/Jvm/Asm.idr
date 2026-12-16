@@ -1086,7 +1086,9 @@ callbackIfaceType programName sig = IRef (mkCallbackIfaceName programName sig) I
 export
 parseCallbackIfaceType : InferredType -> Maybe InferredFunctionType
 parseCallbackIfaceType (IRef className _ _) =
-  case unpack (last (split (== '/') className)) of
+  let leaf = simpleClassName className in
+  if not (startsWith leaf "Fn$") then Nothing else
+  case unpack leaf of
     'F' :: 'n' :: '$' :: rest => do
       slots <- decodeSlots rest
       case reverse slots of

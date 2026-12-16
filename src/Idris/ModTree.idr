@@ -243,7 +243,7 @@ buildMod loc num len mod
         ttcFile <- getTTCFileName sourceFile "ttc"
         -- We'd expect any errors in nsToPath to have been caught by now
         -- since the imports have been built! But we still have to check.
-        depFilesE <- traverse (nsToPath loc) (imports mod)
+        depFilesE <- nsToPlainPaths loc (imports mod)
         let (ferrs, depFiles) = partitionEithers depFilesE
 
         log "import" 20 $ unwords $

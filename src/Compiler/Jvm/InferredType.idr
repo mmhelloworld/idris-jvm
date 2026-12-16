@@ -233,6 +233,17 @@ export
 %foreign "jvm:.indexOf(java/lang/String int int),java/lang/String"
 indexOf : String -> Int -> Int
 
+%foreign "jvm:.lastIndexOf(java/lang/String int int),java/lang/String"
+lastIndexOf : String -> Int -> Int
+
+%foreign "jvm:.substring(java/lang/String int java/lang/String),java/lang/String"
+substringFrom : String -> Int -> String
+
+||| The part of a class name after its package
+export
+simpleClassName : String -> String
+simpleClassName className = substringFrom className (lastIndexOf className (cast '/') + 1)
+
 export
 %foreign "jvm:.replaceAll,java/lang/String"
 replaceAll : String -> String -> String -> String

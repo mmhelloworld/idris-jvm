@@ -3,9 +3,12 @@ module Idris.ModTree
 import Core.Binary
 import Core.Directory
 import Core.Metadata
+import Core.Options
 import Core.InitPrimitives
 import Core.UnifyState
 
+import Idris.Env
+import Idris.ModTree.Worker
 import Idris.Parser
 import Idris.ProcessIdr
 import Idris.REPL.Common
@@ -15,6 +18,7 @@ import Idris.Pretty
 import Data.Either
 import Data.String
 
+import System.Concurrency
 import System.Directory
 
 import Libraries.Data.StringMap
@@ -228,6 +232,10 @@ buildMod : {auto c : Ref Ctxt Defs} ->
            Core (List Error)
 buildMod loc num len mod
    = do clearCtxt; addPrimitives
+        -- `clearCtxt` keeps the options. Names and extensions registered by
+        -- modules built earlier must not leak into this one, or its TTC would
+        -- depend on the build order.
+        update Ctxt { options $= clearNames }
         lazyActive True; setUnboundImplicits True
 
         let sourceFile = buildFile mod
@@ -277,6 +285,159 @@ buildMods fc num len (m :: ms)
            [] => buildMods fc (1 + num) len ms
            errs => pure errs
 
+-- A module waiting to be built by `buildModsParallel`
+record Job where
+  constructor MkJob
+  num : Nat -- position in the build order
+  height : Nat -- length of the longest chain of modules that depend on this one
+  needs : List String -- modules of this build that have to be built first
+  mod : BuildMod
+
+-- The compiler state that a serial build would have left behind
+record FinalState where
+  constructor MkFinalState
+  defs : Defs
+  metadata : Metadata
+  syn : SyntaxInfo
+  replOpts : REPLOpts
+
+-- Everything the workers share, guarded by a mutex
+record BuildState where
+  constructor MkBuildState
+  waiting : List Job
+  built : StringMap ()
+  -- result of the module that determines the outcome: the first one in the
+  -- build order that failed if there is one, or else the last one
+  outcome : Maybe (Nat, Either Error (List Error), FinalState)
+  failed : Bool
+
+mkJobs : List BuildMod -> List Job
+mkJobs mods = fst $ foldr addJob ([], empty) (zip [1 .. length mods] mods)
+  where
+    inBuild : StringMap ()
+    inBuild = fromList $ map (\m => (show (buildNS m), ())) mods
+
+    -- Dependencies come first in the build order, so going through it backwards,
+    -- the heights of all the dependents of a module are known when we get to it
+    addJob : (Nat, BuildMod) -> (List Job, StringMap Nat) -> (List Job, StringMap Nat)
+    addJob (num, mod) (jobs, heights)
+        = let height = fromMaybe 0 (lookup (show (buildNS mod)) heights)
+              needs = filter (\n => isJust (lookup n inBuild)) (map show (imports mod))
+              raise = \hs, n => insert n (max (S height) (fromMaybe 0 (lookup n hs))) hs
+              heights' = foldl raise heights needs
+          in (MkJob num height needs mod :: jobs, heights')
+
+-- Take the job with the most work depending on it out of those that can start
+nextJob : BuildState -> Maybe (Job, List Job)
+nextJob st
+    = do let ready = filter (all (\n => isJust (lookup n st.built)) . needs) st.waiting
+         job <- foldl higher Nothing ready
+         pure (job, filter (\j => j.num /= job.num) st.waiting)
+  where
+    higher : Maybe Job -> Job -> Maybe Job
+    higher Nothing j = Just j
+    higher (Just best) j = Just (if j.height > best.height then j else best)
+
+||| Build modules on several threads. Building a module starts from a clean
+||| context and gets everything about its imports from their TTC files, so a
+||| module can be built as soon as the modules it imports have been. Each worker
+||| has its own copy of the compiler state.
+buildModsParallel : {auto c : Ref Ctxt Defs} ->
+                    {auto m : Ref MD Metadata} ->
+                    {auto s : Ref Syn SyntaxInfo} ->
+                    {auto o : Ref ROpts REPLOpts} ->
+                    FC -> (workers : Nat) -> List BuildMod ->
+                    Core (List Error)
+buildModsParallel fc workers mods
+    = do -- Workers would race to create directories that they have in common
+         traverse_ (makeBuildDirectory . buildNS) mods
+         st <- coreLift $ newIORef (MkBuildState (mkJobs mods) empty Nothing False)
+         mutex <- coreLift makeMutex
+         changed <- coreLift makeCondition
+         defs <- get Ctxt
+         syn <- get Syn
+         ropts <- get ROpts
+         md <- get MD
+         let work = worker st mutex changed (MkFinalState defs md syn ropts)
+         threads <- coreLift $ for (List.replicate (minus workers 1) ()) $ \_ => startWorker work
+         coreLift work
+         coreLift $ traverse_ awaitWorker threads
+         Just (_, result, final) <- outcome <$> coreLift (readIORef st)
+             | Nothing => pure []
+         put Ctxt final.defs
+         put MD final.metadata
+         put Syn final.syn
+         put ROpts final.replOpts
+         either throw pure result
+  where
+    len : Nat
+    len = length mods
+
+    decides : Nat -> (failed : Bool) -> BuildState -> Bool
+    decides num True st = not st.failed || maybe True (\best => num < fst best) st.outcome
+    decides num False st = not st.failed && num == len
+
+    finish : IORef BuildState -> Job -> Either Error (List Error) -> FinalState -> IO ()
+    finish st job result final
+        = do let failed = either (const True) isCons result
+             old <- readIORef st
+             let outcome' = if decides job.num failed old
+                               then Just (job.num, result, final)
+                               else old.outcome
+             writeIORef st (MkBuildState old.waiting
+                                         (insert (show (buildNS job.mod)) () old.built)
+                                         outcome'
+                                         (old.failed || failed))
+
+    -- Wait for something to do. The caller has to hold the mutex.
+    claim : IORef BuildState -> Mutex -> Condition -> IO (Maybe Job)
+    claim st mutex changed
+        = do now <- readIORef st
+             if now.failed || isNil now.waiting
+                then pure Nothing
+                else case nextJob now of
+                          Just (job, rest) => do writeIORef st ({ waiting := rest } now)
+                                                 pure (Just job)
+                          Nothing => do conditionWait changed mutex
+                                        claim st mutex changed
+
+    worker : IORef BuildState -> Mutex -> Condition -> FinalState -> IO ()
+    worker st mutex changed init
+        = do mutexAcquire mutex
+             job <- claim st mutex changed
+             mutexRelease mutex
+             whenJust job $ \job =>
+               do (result, final) <- build job
+                  mutexAcquire mutex
+                  finish st job result final
+                  conditionBroadcast changed
+                  mutexRelease mutex
+                  worker st mutex changed init
+      where
+        build : Job -> IO (Either Error (List Error), FinalState)
+        build job
+            = do c' <- newIORef init.defs
+                 m' <- newIORef init.metadata
+                 s' <- newIORef init.syn
+                 o' <- newIORef init.replOpts
+                 result <- coreRun (buildMod {c = MkRef c'} {m = MkRef m'} {s = MkRef s'} {o = MkRef o'}
+                                             fc job.num len job.mod)
+                                   (pure . Left) (pure . Right)
+                 pure (result, MkFinalState !(readIORef c') !(readIORef m') !(readIORef s') !(readIORef o'))
+
+-- Build modules given in dependency order
+buildInOrder : {auto c : Ref Ctxt Defs} ->
+               {auto m : Ref MD Metadata} ->
+               {auto s : Ref Syn SyntaxInfo} ->
+               {auto o : Ref ROpts REPLOpts} ->
+               FC -> List BuildMod -> Core (List Error)
+buildInOrder fc mods
+    = do jobs <- coreLift $ idrisGetEnv "IDRIS2_BUILD_JOBS"
+         let workers = min (length mods) (fromMaybe 1 (parsePositive =<< jobs))
+         if workers > 1
+            then buildModsParallel fc workers mods
+            else buildMods fc 1 (length mods) mods
+
 export
 buildDeps : {auto c : Ref Ctxt Defs} ->
             {auto s : Ref Syn SyntaxInfo} ->
@@ -288,7 +449,7 @@ buildDeps : {auto c : Ref Ctxt Defs} ->
 buildDeps fname
     = do mods <- getBuildMods EmptyFC [] fname
          log "import" 20 $ "Needs to rebuild: " ++ show mods
-         ok <- buildMods EmptyFC 1 (length mods) mods
+         ok <- buildInOrder EmptyFC mods
          case ok of
               [] => do -- On success, reload the main ttc in a clean context
                        clearCtxt; addPrimitives
@@ -326,7 +487,7 @@ buildAll allFiles
          -- There'll be duplicates, so if something is already built, drop it
          let mods' = dropLater mods
          m <- newRef MD (initMetadata (Virtual Interactive))
-         buildMods EmptyFC 1 (length mods') mods'
+         buildInOrder EmptyFC mods'
   where
     dropLater : List BuildMod -> List BuildMod
     dropLater [] = []

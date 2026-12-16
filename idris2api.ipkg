@@ -147,6 +147,7 @@ modules =
     Idris.Error,
     Idris.JvmFfi,
     Idris.ModTree,
+    Idris.ModTree.Worker,
 
     Idris.Package,
     Idris.Package.Init,

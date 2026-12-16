@@ -72,7 +72,12 @@ public final class Runtime {
     // lookup alone was 3% of a self-hosting typecheck. Thread.currentThread() is an intrinsic, so the
     // main thread pays a single reference compare instead.
     private static ArrayDeque<TcFrame> framePool() {
-        return Thread.currentThread() == MAIN_THREAD ? MAIN_THREAD_POOL : TC_FRAME_POOL.get();
+        var thread = Thread.currentThread();
+        return thread == MAIN_THREAD ? MAIN_THREAD_POOL : otherThreadFramePool(thread);
+    }
+
+    private static ArrayDeque<TcFrame> otherThreadFramePool(Thread thread) {
+        return thread instanceof WorkerThread worker ? worker.getFramePool() : TC_FRAME_POOL.get();
     }
 
     public static Object tcNewFrame(int arity) {

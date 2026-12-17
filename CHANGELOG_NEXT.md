@@ -116,7 +116,19 @@ should target this file (`CHANGELOG_NEXT`).
 * Fixed implicit bindings in local definitions (#2521).
 * Fixed weighted edit distance for empty strings (name suggestions)
 
+* Typechecking the compiler on one thread is about 20% faster when it runs on
+  the JVM: names are compared without going through the trampoline, the
+  directories for imports are worked out once per import, and reading TTC files
+  and recording source positions are cheaper.
+
 ### Building/Packaging changes
+
+* New option `--jobs <n>` (`-j <n>`) typechecks up to `n` modules in parallel
+  when the compiler runs on the JVM, for example
+  `idris2 -j 4 --build package.ipkg`. The environment variable
+  `IDRIS2_BUILD_JOBS` does the same, and the option takes priority. The output
+  and the TTC files are the same as those of a serial build. This is
+  experimental, so the default is 1. IDE mode always uses one thread.
 
 * Fix parsing of capitalised package names containing hyphens.
 * Change `flake.nix` to point at `idris-community/idris2-mode` as the URL for

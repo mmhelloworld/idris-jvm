@@ -542,6 +542,9 @@ preOptions (IncrementalCG e :: opts)
     = do defs <- get Ctxt
          setIncrementalCG True e
          preOptions opts
+preOptions (BuildJobs n :: opts)
+    = do updateSession ({ buildJobs := Just n })
+         preOptions opts
 preOptions (WholeProgram :: opts)
     = do updateSession ({ wholeProgram := True })
          preOptions opts

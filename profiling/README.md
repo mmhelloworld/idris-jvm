@@ -195,7 +195,7 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
   `7727b3047a`): Chez 113-120s, JVM stage-2 144s serial and 57s with
   `IDRIS2_BUILD_JOBS=4`. Runs differ by 3%, so alternate the two compilers when
   looking for small gains.
-- `IDRIS2_BUILD_JOBS=<n>` (experimental, off by default) typechecks up to `n`
+- `--jobs <n>` or `IDRIS2_BUILD_JOBS=<n>` (experimental, off by default) typechecks up to `n`
   modules in parallel. The longest dependency chain limits it, so more than 4
   workers gained little. The TTCs must stay identical to those of a serial
   build: `diff -rq` the two `build/ttc` directories.

@@ -28,7 +28,7 @@ envs = [
     MkEnvDesc "IDRIS2_LIBS"          "Directories where Idris2 looks for libraries (for code generation).",
     MkEnvDesc "IDRIS2_CG"            "Codegen backend.",
     MkEnvDesc "IDRIS2_INC_CGS"       "Code generators to use (comma separated) when compiling modules incrementally.",
-    MkEnvDesc "IDRIS2_BUILD_JOBS"    "Number of modules to typecheck in parallel (experimental, default: 1).",
+    MkEnvDesc "IDRIS2_BUILD_JOBS"    "Number of modules to typecheck in parallel, unless --jobs is given (experimental, default: 1).",
     MkEnvDesc "CHEZ"                 "Chez backend: chez executable.",
     MkEnvDesc "RACKET"               "Racket backend: racket executable.",
     MkEnvDesc "RACKET_RACO"          "Racket backend: raco executable.",

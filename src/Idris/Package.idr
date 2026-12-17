@@ -1070,6 +1070,7 @@ partitionOpts opts = foldr pOptUpdate (MkPFR [] [] False) opts
     optType DebugElabCheck         = POpt
     optType (SetCG f)              = POpt
     optType (IncrementalCG _)      = POpt
+    optType (BuildJobs _)          = POpt
     optType (Directive d)          = POpt
     optType (BuildDir f)           = POpt
     optType (OutputDir f)          = POpt
@@ -1106,6 +1107,7 @@ errorMsg = unlines
   , "    --debug-elab-check"
   , "    --codegen <cg>"
   , "    --inc <cg>"
+  , "    --jobs <number>"
   , "    --directive <directive>"
   , "    --build-dir <dir>"
   , "    --output-dir <dir>"

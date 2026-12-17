@@ -443,12 +443,14 @@ buildInOrder : {auto c : Ref Ctxt Defs} ->
                {auto o : Ref ROpts REPLOpts} ->
                FC -> List BuildMod -> Core (List Error)
 buildInOrder fc mods
-    = do jobs <- coreLift $ idrisGetEnv "IDRIS2_BUILD_JOBS"
+    = do envJobs <- coreLift $ idrisGetEnv "IDRIS2_BUILD_JOBS"
+         let jobs = buildJobs !getSession <|> (parsePositive =<< envJobs)
          -- IDE mode may write to a socket, which `OrderedOutput` doesn't cover
          let maxWorkers = case idemode !(get ROpts) of
-                               REPL _ => fromMaybe 1 (parsePositive =<< jobs)
+                               REPL _ => fromMaybe 1 jobs
                                IDEMode {} => 1
          let workers = min (length mods) maxWorkers
+         log "import" 10 $ "Typechecking with " ++ show (max 1 workers) ++ " worker(s)"
          if workers > 1
             then buildModsParallel fc workers mods
             else buildMods fc 1 (length mods) mods

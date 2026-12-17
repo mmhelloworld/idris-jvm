@@ -170,6 +170,8 @@ data CLOpt
   CaseTreeHeuristics |
    ||| Use incremental code generation, if the backend supports it
   IncrementalCG String |
+   ||| Number of modules to typecheck in parallel
+  BuildJobs Nat |
    ||| Use whole program compilation - overrides IncrementalCG if set
   WholeProgram |
    ||| Generate bash completion info
@@ -342,6 +344,8 @@ options = [MkOpt ["--check", "-c"] [] [CheckOnly]
               (Just $ "Run the ide socket mode on given host and port (random open socket by default)"),
 
            optSeparator,
+           MkOpt ["--jobs", "-j"] [RequiredNat "number"] (\n => [BuildJobs n])
+              (Just "Number of modules to typecheck in parallel (experimental, default: 1)"),
            MkOpt ["--client"] [Required "REPL command"] (\f => [RunREPL f])
               (Just "Run a REPL command then quit immediately"),
            MkOpt ["--timing"] [AutoNat "level"] (\ n => [Timing n])

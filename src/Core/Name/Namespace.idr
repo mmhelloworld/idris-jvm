@@ -157,7 +157,20 @@ isParentOf (MkNS ms) (MkNS ns)
   -- This is not a typo: namespaces are stored in reverse order so a namespace is
   -- a prefix of another if its reversed list of identifiers is a suffix of that
   -- other's list of identifiers
-  = isSuffixOf ms ns
+  = go ms ns
+  where
+    -- Drop as many elements from the second list as there are in the first
+    dropMany : List String -> List String -> List String
+    dropMany (_ :: xs) (_ :: ys) = dropMany xs ys
+    dropMany _ ys = ys
+
+    -- Walk both lists together. What remains of the second one is as long as
+    -- the part that has to be dropped before the rest can be compared. This is
+    -- `isSuffixOf` without calculating any lengths.
+    go : List String -> List String -> Bool
+    go (_ :: xs) (_ :: ys) = go xs ys
+    go [] extra = ms == dropMany extra ns
+    go (_ :: _) [] = False
 
 ||| When writing qualified names users often do not want to spell out the full
 ||| namespace, rightly considering that an unambiguous segment should be enough.
@@ -191,13 +204,25 @@ export
 Eq ModuleIdent where
   (MkMI ms) == (MkMI ns) = ms == ns
 
+-- The same order as `Ord (List String)`, but without passing the dictionary for
+-- `String` around, since this is called a lot.
+compareIdents : List String -> List String -> Ordering
+compareIdents [] [] = EQ
+compareIdents [] (_ :: _) = LT
+compareIdents (_ :: _) [] = GT
+compareIdents (x :: xs) (y :: ys)
+    = case compare x y of
+           EQ => compareIdents xs ys
+           GT => GT
+           LT => LT
+
 export
 Ord Namespace where
-    compare (MkNS ms) (MkNS ns) = compare ms ns
+    compare (MkNS ms) (MkNS ns) = compareIdents ms ns
 
 export
 Ord ModuleIdent where
-    compare (MkMI ms) (MkMI ns) = compare ms ns
+    compare (MkMI ms) (MkMI ns) = compareIdents ms ns
 
 Injective MkNS where
   injective Refl = Refl

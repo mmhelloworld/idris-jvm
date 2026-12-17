@@ -334,9 +334,8 @@ getToBind {vars} fc elabmode impmode env excepts
          -- Make sure all the hole names are normalised in the implicitly
          -- bound types, because otherwise we'll bind them too
          res <- normImps defs [] tob
-         let hnames = map fst res
          -- Return then in dependency order
-         let res' = depSort hnames res
+         let res' = depSort res
          logC "elab.implicits" 10 $ do
            pure $ "Bound names: " ++ show !(toFullNames res)
          logC "elab.implicits" 10 $ do
@@ -388,27 +387,24 @@ getToBind {vars} fc elabmode impmode env excepts
 
     -- Insert the hole/binding pair into the list before the first thing
     -- which refers to it
-    insert : (Name, ImplBinding vars) -> List Name -> List Name ->
-             List (Name, ImplBinding vars) ->
-             List (Name, ImplBinding vars)
-    insert h ns sofar [] = [h]
-    insert (hn, bty) ns sofar ((hn', bty') :: rest)
-        = let used = filter (\n => elem n ns) (keys (bindingMetas bty')) in
-              -- 'used' is to make sure we're only worrying about metavariables
-              -- introduced in *this* expression (there may be others unresolved
-              -- from elsewhere, for type inference purposes)
-              if hn `elem` used
-                 then (hn, bty) ::
-                      (hn', bty') :: rest
-                 else (hn', bty') ::
-                          insert (hn, bty) ns (hn' :: sofar) rest
+    -- Each binding comes with the metavariables it refers to, so that they
+    -- are only collected once and not every time something is inserted
+    insert : (Name, ImplBinding vars, NameMap Bool) ->
+             List (Name, ImplBinding vars, NameMap Bool) ->
+             List (Name, ImplBinding vars, NameMap Bool)
+    insert h [] = [h]
+    insert h@(hn, _) (h'@(_, _, used) :: rest)
+        = if isJust (lookup hn used)
+             then h :: h' :: rest
+             else h' :: insert h rest
 
     -- Sort the list of implicits so that each binding is inserted *after*
     -- all the things it depends on (assumes no cycles)
-    depSort : List Name -> List (Name, ImplBinding vars) ->
-              List (Name, ImplBinding vars)
-    depSort hnames [] = []
-    depSort hnames (h :: hs) = insert h hnames [] (depSort hnames hs)
+    depSort : List (Name, ImplBinding vars) -> List (Name, ImplBinding vars)
+    depSort hs
+        = map (\ (n, bty, _) => (n, bty)) $
+              foldr (\ (n, bty), sorted => insert (n, bty, bindingMetas bty) sorted)
+                    [] hs
 
 export
 checkBindVar : {vars : _} ->

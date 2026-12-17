@@ -1785,6 +1785,8 @@ getSearchData fc defaults target
     ||| Lookup has to be done by a full qualified name, not a resolved ID.
     notHidden : forall a. (Name, a) -> Context -> Core Bool
     notHidden (n, _) ctxt = do
+      let False = null (hidden ctxt)
+          | True => pure True
       fulln <- toFullNames n
       pure $ not (isHidden fulln ctxt)
 
@@ -2119,15 +2121,17 @@ isVisible : {auto c : Ref Ctxt Defs} ->
             Namespace -> Core Bool
 isVisible nspace
     = do defs <- get Ctxt
-         pure (any visible (allParents (currentNS defs) ++
-                            nestedNS defs ++
-                            visibleNS (gamma defs)))
+         pure (anyVisible (allParents (currentNS defs)) ||
+               anyVisible (nestedNS defs) ||
+               anyVisible (visibleNS (gamma defs)))
 
   where
     -- Visible if any visible namespace is a parent of the namespace we're
-    -- asking about
-    visible : Namespace -> Bool
-    visible visns = isParentOf visns nspace
+    -- asking about. There can be many, so stop at the first one.
+    anyVisible : List Namespace -> Bool
+    anyVisible [] = False
+    anyVisible (visns :: rest)
+        = if isParentOf visns nspace then True else anyVisible rest
 
 -- Get the next entry id in the context (this is for recording where to go
 -- back to when backtracking in the elaborator)

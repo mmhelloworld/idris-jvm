@@ -191,17 +191,25 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
   evaluator environments — frontend-algorithmic, not a codegen issue.
 - `DirectMethodHandle.allocateInstance` = capturing-lambda allocation
   (largely Core-monad `>>=` closures).
-- Reference numbers (December 2026, M-series laptop, upstream `7727b3047a`):
-  Chez 118–120s, JVM stage-2 197–202s, a ratio of 1.66.
+- Reference numbers (December 2026, M-series laptop, typechecking upstream
+  `7727b3047a`): Chez 113-120s, JVM stage-2 144s serial and 57s with
+  `IDRIS2_BUILD_JOBS=4`. Runs differ by 3%, so alternate the two compilers when
+  looking for small gains.
 - `IDRIS2_BUILD_JOBS=<n>` (experimental, off by default) typechecks up to `n`
-  modules in parallel. Same workload and laptop: serial 183s, 2 workers 105s,
-  4 workers 73s, 6 workers 70s; the longest dependency chain limits it beyond
-  that. CPU time grows by about 20% at 4 workers. The TTCs must stay identical
-  to those of a serial build: `diff -rq` the two `build/ttc` directories.
-- Full builds (`--build idris2.ipkg`, one or two runs each): Chez compiling
-  itself 151s (typecheck 113 + codegen 38); JVM compiling itself 249s serial
-  (203 + 46) and 127-128s with 4 workers (80 + 47). Both generating Chez code
-  from the same upstream source: Chez 151s, JVM 110s with 4 workers.
+  modules in parallel. The longest dependency chain limits it, so more than 4
+  workers gained little. The TTCs must stay identical to those of a serial
+  build: `diff -rq` the two `build/ttc` directories.
+- Full builds (`--build idris2.ipkg`, two runs each): Chez compiling itself
+  151-152s (typecheck 113 + codegen 38); JVM compiling itself 195-200s serial
+  (155 + 43) and 106-108s with 4 workers (64 + 43).
+- The execution samples of JFR miss interface dispatch stubs and more. For the
+  whole picture on macOS, run `sample <pid>` on the JVM and map the addresses
+  with `jcmd <pid> Compiler.codelist`.
+- Every `case` gets the constructor id with an interface call, which is slow
+  where many classes are seen. Keeping the id in a field of a common superclass
+  was 12% faster but is NOT safe: C2 can read 0 from the field when it removes
+  an allocation (probably JDK-8327963; JDK 21.0.1 fails on any undefined name).
+  Virtual methods instead of the field gained 1% at best.
 - `--timing 3` shows the phases of JVM code generation and how many functions
   each inference round visits. Changes there that aren't meant to change the
   output should leave the class files byte-identical.

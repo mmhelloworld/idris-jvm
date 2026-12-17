@@ -69,16 +69,10 @@ mkClosure : {vars : _} ->
             EvalOpts ->
             LocalEnv free vars -> Env Term free ->
             Term (vars ++ free) -> Closure free
-mkClosure opts locs env tm@(Local _ _ idx prf)
-    = fromMaybe (MkClosure opts locs env tm) (getLocal idx prf locs)
-  where
-    getLocal : {vars : _} ->
-               (idx : Nat) -> (0 p : IsVar nm idx (vars ++ free)) ->
-               LocalEnv free vars ->
-               Maybe (Closure free)
-    getLocal idx prf [] = Nothing
-    getLocal Z First (x :: locs) = Just x
-    getLocal (S idx) (Later p) (_ :: locs) = getLocal idx p locs
+mkClosure opts locs env tm@(Local _ _ idx _)
+    = case findLocal (cast idx) locs of
+           Right c => c
+           Left _ => MkClosure opts locs env tm
 mkClosure opts locs env tm = MkClosure opts locs env tm
 
 updateLimit : NameType -> Name -> EvalOpts -> Core (Maybe EvalOpts)

@@ -315,18 +315,27 @@ Eq UserName where
   (==) Underscore Underscore = True
   (==) _ _ = False
 
+-- `==` and `compare` on names are among the most called functions in the
+-- compiler. The recursive calls below are deliberately not tail calls: these
+-- functions are big enough for backends to split them, which would turn self
+-- tail calls into mutual recursion, and that is much slower than a plain call
+-- on backends without general tail calls. Names are never nested deeply.
+nameEqual : Name -> Name -> Bool
+nameEqual (NS ns n) (NS ns' n') = nameEqual n n' && ns == ns'
+nameEqual (UN x) (UN y) = x == y
+nameEqual (MN x y) (MN x' y') = y == y' && x == x'
+nameEqual (PV x y) (PV x' y') = y == y' && (if nameEqual x x' then True else False)
+nameEqual (DN _ n) (DN _ n') = if nameEqual n n' then True else False
+nameEqual (Nested (x, y) n) (Nested (x', y') n')
+    = y == y' && x == x' && (if nameEqual n n' then True else False)
+nameEqual (CaseBlock x y) (CaseBlock x' y') = y == y' && x == x'
+nameEqual (WithBlock x y) (WithBlock x' y') = y == y' && x == x'
+nameEqual (Resolved x) (Resolved x') = x == x'
+nameEqual _ _ = False
+
 export
 Eq Name where
-    (==) (NS ns n) (NS ns' n') = n == n' && ns == ns'
-    (==) (UN x) (UN y) = x == y
-    (==) (MN x y) (MN x' y') = y == y' && x == x'
-    (==) (PV x y) (PV x' y') = x == x' && y == y'
-    (==) (DN _ n) (DN _ n') = n == n'
-    (==) (Nested x y) (Nested x' y') = x == x' && y == y'
-    (==) (CaseBlock x y) (CaseBlock x' y') = y == y' && x == x'
-    (==) (WithBlock x y) (WithBlock x' y') = y == y' && x == x'
-    (==) (Resolved x) (Resolved x') = x == x'
-    (==) _ _ = False
+    (==) = nameEqual
 
 usernameTag : UserName -> Int
 usernameTag (Basic _) = 0
@@ -340,6 +349,10 @@ Ord UserName where
   compare Underscore Underscore = EQ
   compare x y = compare (usernameTag x) (usernameTag y)
 
+  x <= y = case compare x y of
+                GT => False
+                _ => True
+
 nameTag : Name -> Int
 nameTag (NS {}) = 0
 nameTag (UN {}) = 1
@@ -351,45 +364,63 @@ nameTag (CaseBlock {}) = 7
 nameTag (WithBlock {}) = 8
 nameTag (Resolved {}) = 9
 
+-- Compare the parts which are more likely to differ first. See `nameEqual` for
+-- why the recursive calls are not tail calls.
+compareName : Name -> Name -> Ordering
+compareName (NS x y) (NS x' y')
+    = case compareName y y' of
+           EQ => compare x x'
+           -- Because of the terrible way Idris 1 compiles 'case', this
+           -- is actually faster than just having 't => t'...
+           GT => GT
+           LT => LT
+compareName (UN x) (UN y) = compare x y
+compareName (MN x y) (MN x' y')
+    = case compare y y' of
+           EQ => compare x x'
+           GT => GT
+           LT => LT
+compareName (PV x y) (PV x' y')
+    = case compare y y' of
+           EQ => case compareName x x' of
+                      EQ => EQ
+                      GT => GT
+                      LT => LT
+           GT => GT
+           LT => LT
+compareName (DN _ n) (DN _ n')
+    = case compareName n n' of
+           EQ => EQ
+           GT => GT
+           LT => LT
+compareName (Nested (x, i) y) (Nested (x', i') y')
+    = case compareName y y' of
+           EQ => case compare x x' of
+                      EQ => compare i i'
+                      GT => GT
+                      LT => LT
+           GT => GT
+           LT => LT
+compareName (CaseBlock x y) (CaseBlock x' y')
+    = case compare y y' of
+           EQ => compare x x'
+           GT => GT
+           LT => LT
+compareName (WithBlock x y) (WithBlock x' y')
+    = case compare y y' of
+           EQ => compare x x'
+           GT => GT
+           LT => LT
+compareName (Resolved x) (Resolved y) = compare x y
+compareName x y = compare (nameTag x) (nameTag y)
+
 export
 Ord Name where
-    compare (NS x y) (NS x' y')
-        = case compare y y' of -- Compare base name first (more likely to differ)
-               EQ => compare x x'
-               -- Because of the terrible way Idris 1 compiles 'case', this
-               -- is actually faster than just having 't => t'...
-               GT => GT
-               LT => LT
-    compare (UN x) (UN y) = compare x y
-    compare (MN x y) (MN x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (PV x y) (PV x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (DN _ n) (DN _ n') = compare n n'
-    compare (Nested x y) (Nested x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (CaseBlock x y) (CaseBlock x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (WithBlock x y) (WithBlock x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (Resolved x) (Resolved y) = compare x y
+    compare = compareName
 
-    compare x y = compare (nameTag x) (nameTag y)
+    x <= y = case compareName x y of
+                  GT => False
+                  _ => True
 
 
 export

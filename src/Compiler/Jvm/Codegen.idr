@@ -1364,8 +1364,12 @@ parameters {auto c : Ref Ctxt Defs} {auto s : Ref Syn SyntaxInfo} {auto stateRef
         assembleExprComparableBinaryBoolOp returnType stringClass ifge x y
     assembleExprOp returnType fc (LTE StringType) [x, y] =
         assembleExprComparableBinaryBoolOp returnType stringClass ifgt x y
-    assembleExprOp returnType fc (EQ StringType) [x, y] =
-        assembleExprComparableBinaryBoolOp returnType stringClass ifne x y
+    assembleExprOp returnType fc (EQ StringType) [x, y] = do
+        assembleExpr False inferredStringType x
+        assembleExpr False inferredStringType y
+        -- A `boolean` is already 0 or 1 on the stack
+        invokeMethod InvokeVirtual stringClass "equals" "(Ljava/lang/Object;)Z" False
+        asmCast IInt returnType
     assembleExprOp returnType fc (GTE StringType) [x, y] =
         assembleExprComparableBinaryBoolOp returnType stringClass iflt x y
     assembleExprOp returnType fc (GT StringType) [x, y] =
@@ -1840,6 +1844,13 @@ parameters {auto c : Ref Ctxt Defs} {auto s : Ref Syn SyntaxInfo} {auto stateRef
         invokeMethod InvokeVirtual className "compareTo" ("(L" ++ className ++ ";)I") False
         falseJump label
 
+    stringEqualsFalseJump : NamedCExp -> NamedCExp -> (String -> Core ())
+    stringEqualsFalseJump x y label = do
+        assembleExpr False inferredStringType x
+        assembleExpr False inferredStringType y
+        invokeMethod InvokeVirtual stringClass "equals" "(Ljava/lang/Object;)Z" False
+        ifeq label
+
     -- Mirrors the comparison table in `assembleExprOp`, but produces a jump
     -- instead of materializing 0/1.
     comparisonFalseJump : NamedCExp -> Maybe (String -> Core ())
@@ -1855,7 +1866,7 @@ parameters {auto c : Ref Ctxt Defs} {auto s : Ref Syn SyntaxInfo} {auto stateRef
     comparisonFalseJump (NmOp _ (GT IntegerType) [x, y]) = Just $ integerCompareFalseJump ifle x y
     comparisonFalseJump (NmOp _ (LT StringType) [x, y]) = Just $ compareToFalseJump stringClass ifge x y
     comparisonFalseJump (NmOp _ (LTE StringType) [x, y]) = Just $ compareToFalseJump stringClass ifgt x y
-    comparisonFalseJump (NmOp _ (EQ StringType) [x, y]) = Just $ compareToFalseJump stringClass ifne x y
+    comparisonFalseJump (NmOp _ (EQ StringType) [x, y]) = Just $ stringEqualsFalseJump x y
     comparisonFalseJump (NmOp _ (GTE StringType) [x, y]) = Just $ compareToFalseJump stringClass iflt x y
     comparisonFalseJump (NmOp _ (GT StringType) [x, y]) = Just $ compareToFalseJump stringClass ifle x y
     comparisonFalseJump (NmOp _ (LT Bits64Type) [x, y]) = Just $ binaryCmpFalseJump ILong (compareUnsignedLong ifge) x y

@@ -96,17 +96,18 @@ processDecls decls
 readModule : {auto c : Ref Ctxt Defs} ->
              {auto u : Ref UST UState} ->
              {auto s : Ref Syn SyntaxInfo} ->
+             (ttcPrefixes : List String) -> -- where to look, see `ttcSearchPrefixes`
              (full : Bool) -> -- load everything transitively (needed for REPL and compiling)
              FC ->
              (visible : Bool) -> -- Is import visible to top level module?
              (imp : ModuleIdent) -> -- Module name to import
              (as : Namespace) -> -- Namespace to import into
              Core ()
-readModule full loc vis imp as
+readModule ttcPrefixes full loc vis imp as
     = do defs <- get Ctxt
          let False = (imp, vis, as) `elem` map snd (allImported defs)
              | True => when vis (setVisible (miAsNamespace imp))
-         Right fname <- nsToPath loc imp
+         Right fname <- nsToPathIn ttcPrefixes loc imp
                | Left err => throw err
          Just (syn, hash, more) <- readFromTTC False {extra = SyntaxInfo}
                                                   loc vis fname imp as
@@ -120,7 +121,7 @@ readModule full loc vis imp as
                        do let m = fst mimp
                           let reexp = fst (snd mimp)
                           let as = snd (snd mimp)
-                          when (reexp || full) $ readModule full loc reexp m as) more
+                          when (reexp || full) $ readModule ttcPrefixes full loc reexp m as) more
          setNS modNS
 
 readImport : {auto c : Ref Ctxt Defs} ->
@@ -128,7 +129,8 @@ readImport : {auto c : Ref Ctxt Defs} ->
              {auto s : Ref Syn SyntaxInfo} ->
              Bool -> Import -> Core ()
 readImport full imp
-    = do readModule full (loc imp) True (path imp) (nameAs imp)
+    = do ttcPrefixes <- ttcSearchPrefixes
+         readModule ttcPrefixes full (loc imp) True (path imp) (nameAs imp)
          addImported (path imp, reexport imp, nameAs imp)
 
 ||| Adds new import to the namespace without changing the current top-level namespace
@@ -143,9 +145,10 @@ addImport imp
          setNS topNS
 
 readImportMeta : {auto c : Ref Ctxt Defs} ->
+                 (ttcPrefixes : List String) ->
                  Import -> Core (Bool, (Namespace, Int))
-readImportMeta imp
-    = do Right ttcFileName <- nsToPath (loc imp) (path imp)
+readImportMeta ttcPrefixes imp
+    = do Right ttcFileName <- nsToPathIn ttcPrefixes (loc imp) (path imp)
                | Left err => throw err
          (_, interfaceHash) <- readHashes ttcFileName
          pure (reexport imp, (nameAs imp, interfaceHash))
@@ -181,16 +184,17 @@ readAsMain fname
          -- Read the main file's top level imported modules, so we have access
          -- to their names (and any of their public imports)
          ustm <- get UST
+         ttcPrefixes <- ttcSearchPrefixes
          traverse_ (\ mimp =>
                        do let m = fst mimp
                           let as = snd (snd mimp)
-                          readModule True emptyFC True m as
+                          readModule ttcPrefixes True emptyFC True m as
                           addImported (m, True, as)) more
 
          -- also load the prelude, if required, so that we have access to it
          -- at the REPL.
          when (not (noprelude !getSession)) $
-              readModule True emptyFC True (nsAsModuleIdent preludeNS) preludeNS
+              readModule ttcPrefixes True emptyFC True (nsAsModuleIdent preludeNS) preludeNS
 
          -- We're in the namespace from the first TTC, so use the next name
          -- from that for the fresh metavariable name generation
@@ -316,7 +320,8 @@ processMod sourceFileName ttcFileName msg sourcecode origin
              then imports moduleHeader
              else addPrelude $ imports moduleHeader
 
-        importMetas <- traverse readImportMeta allImports
+        ttcPrefixes <- ttcSearchPrefixes
+        importMetas <- traverse (readImportMeta ttcPrefixes) allImports
         let importInterfaceHashes = snd <$> importMetas
 
         defs <- get Ctxt

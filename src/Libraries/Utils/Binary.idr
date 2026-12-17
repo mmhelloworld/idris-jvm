@@ -14,12 +14,14 @@ public export
 record Binary where
   constructor MkBin
   buf : Buffer
-  loc : Integer
-  size : Integer -- Capacity
-  used : Integer -- Amount used
+  -- These are offsets into the buffer, which takes them as `Int`. They change
+  -- with every value that is read or written, so `Integer` would be slow.
+  loc : Int
+  size : Int -- Capacity
+  used : Int -- Amount used
 
 export
-newBinary : Buffer -> Integer -> Binary
+newBinary : Buffer -> Int -> Binary
 newBinary b s = MkBin b 0 s 0
 
 %inline export
@@ -27,20 +29,20 @@ blockSize : Int
 blockSize = 655360
 
 export
-avail : Binary -> Integer
+avail : Binary -> Int
 avail c = (size c - loc c) - 1
 
 export
-toRead : Binary -> Integer
+toRead : Binary -> Int
 toRead c = used c - loc c
 
 export
-appended : Integer -> Binary -> Binary
+appended : Int -> Binary -> Binary
 appended i (MkBin b loc s used) = MkBin b (loc+i) s (used + i)
 
 export
-incLoc : Integer -> Binary -> Binary
-incLoc i c = { loc $= (+i) } c
+incLoc : Int -> Binary -> Binary
+incLoc i (MkBin b loc s used) = MkBin b (loc+i) s used
 
 export
 dumpBin : Binary -> IO ()
@@ -53,13 +55,12 @@ export
 fromBuffer : Buffer -> IO Binary
 fromBuffer buf
     = do len <- rawSize buf
-         let len = cast len
          pure (MkBin buf 0 len len)
 
 export
 writeToFile : (fname : String) -> Binary -> IO (Either FileError ())
 writeToFile fname c
-    = do Right ok <- writeBufferToFile fname (buf c) (cast $ used c)
+    = do Right ok <- writeBufferToFile fname (buf c) (used c)
                | Left (err, size) => pure (Left err)
          pure (Right ok)
 
@@ -69,5 +70,4 @@ readFromFile fname
     = do Right b <- createBufferFromFile fname
                | Left err => pure (Left err)
          bsize <- rawSize b
-         let bsize = cast bsize
          pure (Right (MkBin b 0 bsize bsize))

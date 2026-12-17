@@ -193,39 +193,39 @@ findLibraryFile fname
 ttcSearchDirectories : {auto c : Ref Ctxt Defs} -> Core (List String)
 ttcSearchDirectories = [| ttcBuildDirectory :: extraSearchDirectories |]
 
+||| What to put before the relative path of a TTC file, for each directory to
+||| look in. Functions on paths parse their arguments, which adds up over every
+||| import of every module, so this does it once per directory.
+export
+ttcSearchPrefixes : {auto c : Ref Ctxt Defs} -> Core (List String)
+ttcSearchPrefixes = map (map (prefixOf . cleanPath)) ttcSearchDirectories
+  where
+    sep : String
+    sep = singleton dirSeparator
+
+    prefixOf : String -> String
+    prefixOf "" = ""
+    prefixOf dir = if sep `isSuffixOf` dir then dir else dir ++ sep
+
+-- Given a namespace, return the full path to the checked module, looking in
+-- the directories with the given prefixes (see `ttcSearchPrefixes`) in order
+export
+nsToPathIn : {auto c : Ref Ctxt Defs} ->
+             (prefixes : List String) ->
+             FC -> ModuleIdent -> Core (Either Error String)
+nsToPathIn prefixes loc ns
+    = do let fname = joinBy (singleton dirSeparator)
+                            (reverse (unsafeUnfoldModuleIdent ns)) ++ ".ttc"
+         Just f <- firstAvailable (map (++ fname) prefixes)
+            | Nothing => pure (Left (ModuleNotFound loc ns))
+         pure (Right f)
+
 -- Given a namespace, return the full path to the checked module,
 -- looking first in the build directory then in the extra_dirs
 export
 nsToPath : {auto c : Ref Ctxt Defs} ->
            FC -> ModuleIdent -> Core (Either Error String)
-nsToPath loc ns
-    = do dirs <- ttcSearchDirectories
-         let fname = ModuleIdent.toPath ns <.> "ttc"
-         Just f <- firstAvailable (map (\dir => cleanPath $ dir </> fname) dirs)
-            | Nothing => pure (Left (ModuleNotFound loc ns))
-         pure (Right f)
-
--- `nsToPath` for many modules, when the paths are only needed for accessing the
--- files. Functions on paths parse their arguments, which adds up over every
--- import of every module, so this finds the directories once and concatenates
--- strings. The paths are not in the normal form needed for comparing them.
-export
-nsToPlainPaths : {auto c : Ref Ctxt Defs} ->
-                 FC -> List ModuleIdent -> Core (List (Either Error String))
-nsToPlainPaths loc nss
-    = do dirs <- ttcSearchDirectories
-         traverse (findTTC dirs) nss
-  where
-    plainPath : (fname : String) -> (dir : String) -> String
-    plainPath fname "" = fname
-    plainPath fname dir = dir ++ "/" ++ fname
-
-    findTTC : List String -> ModuleIdent -> Core (Either Error String)
-    findTTC dirs ns
-        = do let fname = joinBy "/" (reverse (unsafeUnfoldModuleIdent ns)) ++ ".ttc"
-             Just f <- firstAvailable (map (plainPath fname) dirs)
-                | Nothing => pure (Left (ModuleNotFound loc ns))
-             pure (Right f)
+nsToPath loc ns = nsToPathIn !ttcSearchPrefixes loc ns
 
 -- Given a namespace, return the path to the source module relative
 -- to the working directory, if the module exists.

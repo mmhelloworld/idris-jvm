@@ -3364,7 +3364,7 @@ buildReverseDeps defs reachable = go SortedMap.empty reachable where
   go acc [] = acc
   go acc (fn :: rest) = case SortedMap.lookup (jvmSimpleName fn) defs of
     Nothing => go acc rest
-    Just def => go (foldl (addDep fn) acc (SortedSet.toList (bodyRefNames def))) rest
+    Just def => go (foldl (addDep fn) acc (Prelude.toList (bodyRefNames def))) rest
 
 revDepsOf : SortedMap Name (SortedSet Name) -> Name -> SortedSet Name
 revDepsOf revDeps n = fromMaybe SortedSet.empty (SortedMap.lookup n revDeps)
@@ -4143,7 +4143,7 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
           SortedSet.union (revDepsOf revDeps k) $
             if tconCls == "" then SortedSet.empty
             else unionAll (map (revDepsOf revDeps)
-                   (SortedSet.toList (fromMaybe SortedSet.empty
+                   (Prelude.toList (fromMaybe SortedSet.empty
                      (SortedMap.lookup tconCls ps.familyMembers))))
 
     -- Worklist fixpoint: round 1 steps every reachable function (identical
@@ -4154,7 +4154,7 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
     -- deterministic spec numbering.
     iterate' : SortedMap Name (SortedSet Name) -> SortedSet Name -> PlanState -> Core PlanState
     iterate' revDeps dirty ps =
-      case SortedSet.toList dirty of
+      case Prelude.toList dirty of
         [] => pure ps
         _ => do
           let names = filter (\n => SortedSet.contains n dirty) reachable
@@ -4336,7 +4336,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
         go : List Name -> SortedSet Name -> SortedSet Name
         go [] visited = visited
         go (f :: fs) visited =
-          let nbrs  = SortedSet.toList (fromMaybe SortedSet.empty (SortedMap.lookup f refsByFn))
+          let nbrs  = Prelude.toList (fromMaybe SortedSet.empty (SortedMap.lookup f refsByFn))
               fresh = filter (\x => not (SortedSet.contains x visited)) nbrs
           in go (fresh ++ fs) (foldl (\v, x => SortedSet.insert x v) visited fresh)
 
@@ -4348,7 +4348,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
       || any (\sp => SortedSet.contains sp.name live) (fromMaybe [] (SortedMap.lookup n plan))
 
     sameSet : SortedSet Name -> SortedSet Name -> Bool
-    sameSet xs ys = SortedSet.toList xs == SortedSet.toList ys
+    sameSet xs ys = Prelude.toList xs == Prelude.toList ys
 
     contributionOf : SortedMap Name (SortedSet Name) -> List Name -> SortedSet Name
     contributionOf consByFn names =
@@ -4399,9 +4399,9 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
           let refsByFn' = foldl (\m, (node, _, refs) => SortedMap.insert node refs m) refsByFn nodes
           let liveFns' = if sameRefs
                            then liveFns
-                           else growReachable roots refsByFn' (SortedSet.toList roots)
-          let contribution = contributionOf consByFn' (SortedSet.toList liveFns')
-          let delta = filter (\n => not (SortedSet.contains n current)) (SortedSet.toList contribution)
+                           else growReachable roots refsByFn' (Prelude.toList roots)
+          let contribution = contributionOf consByFn' (Prelude.toList liveFns')
+          let delta = filter (\n => not (SortedSet.contains n current)) (Prelude.toList contribution)
           let merged = SortedSet.union current contribution
           let stale' = SortedSet.union (staleAfter revDeps stale names typeChanged)
                                        (unionAll (map (revDepsOf revDeps) delta))
@@ -4432,11 +4432,11 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
         -> SortedSet Name -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
         -> SortedSet Name -> Core (SortedSet Name, SortedSet Name)
     loop narrowables revDeps dirty stale current consByFn refsByFn liveFns =
-      case SortedSet.toList dirty of
+      case Prelude.toList dirty of
         [] =>
           -- `liveFns` only ever grew; leave out what the final rewriting no
           -- longer reaches
-          let reachedFns = growReachable roots refsByFn (SortedSet.toList roots)
+          let reachedFns = growReachable roots refsByFn (Prelude.toList roots)
           in verify verificationBudget narrowables revDeps stale current consByFn refsByFn reachedFns
         _ => do
           let names = filter (\n => SortedSet.contains n dirty) reachable
@@ -4448,13 +4448,13 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
           -- the dirty functions that are already live, so re-explore from
           -- just those (the first round seeds from the roots → full closure).
           let liveFns' = growReachable liveFns refsByFn' (filter (\n => SortedSet.contains n liveFns) names)
-          let newlyLive = filter (\n => not (SortedSet.contains n liveFns)) (SortedSet.toList liveFns')
+          let newlyLive = filter (\n => not (SortedSet.contains n liveFns)) (Prelude.toList liveFns')
           -- dirty-now-live ++ newly-live; a node appearing in both is fine
           -- (the contribution is a set), so no quadratic `nub`.
           let touched = filter (\n => SortedSet.contains n liveFns') names ++ newlyLive
           let contribution = contributionOf consByFn' touched
           let merged = SortedSet.union current contribution
-          let delta = filter (\k => not (SortedSet.contains k current)) (SortedSet.toList merged)
+          let delta = filter (\k => not (SortedSet.contains k current)) (Prelude.toList merged)
           let dirtyFromLive = unionAll (map (revDepsOf revDeps) delta)
           let dirtyFromTypes = if isNil delta
                                  then SortedSet.empty

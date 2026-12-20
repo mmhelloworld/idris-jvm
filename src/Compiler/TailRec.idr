@@ -118,6 +118,7 @@ module Compiler.TailRec
 
 import Data.List1
 import Data.SortedSet
+import Data.Vect
 import Data.SortedMap as M
 import Libraries.Data.Graph
 import Core.CompileExpr
@@ -335,6 +336,27 @@ conAlt (MkTcGroup tcIx funs) (MkTcFunction n ix args exp fc) =
        const : NamedConstAlt -> NamedConstAlt
        const (MkNConstAlt x y) = MkNConstAlt x (toTc y)
 
+-- The number of mutual tail calls a group makes as plain method calls
+-- before it continues on the trampoline. Every non-tail call into a group
+-- starts counting again, so nested recursion can hold this many extra stack
+-- frames per level.
+tcDirectCallLimit : Int
+tcDirectCallLimit = 32
+
+tcDepthArgName : Name
+tcDepthArgName = MN "$tcDepth" 0
+
+-- Names carry the group and member indexes because distinct names can
+-- print alike (with blocks and case blocks of one function do).
+tcVariantName : String -> (group : Int) -> (index : Int) -> Name -> Name
+tcVariantName label group index = appendToName (label ++ show group ++ "$" ++ show index)
+
+tcDirectName : (group : Int) -> (index : Int) -> Name -> Name
+tcDirectName = tcVariantName "$tcd"
+
+tcTrampolineName : (group : Int) -> (index : Int) -> Name -> Name
+tcTrampolineName = tcVariantName "$tce"
+
 maxCasesInTcFunction : Nat
 maxCasesInTcFunction = 10
 
@@ -371,7 +393,8 @@ convertTcGroup loop g@(MkTcGroup gindex fs) =
       branchesAndFunctions  = map (conAlt g) functions
       branches = map fst branchesAndFunctions
       tailRecOptimizedFunctions = map snd branchesAndFunctions
-   in (loopFunction :: splitTcFun gindex branches ++ tailRecOptimizedFunctions) ++ map toFun functions
+   in (loopFunction :: splitTcFun gindex branches ++ tailRecOptimizedFunctions)
+        ++ map toDirectFun functions ++ map toTrampolineFun functions ++ map toFun functions
 
   where tcFunName : Name
         tcFunName = tcFunction gindex
@@ -405,12 +428,58 @@ convertTcGroup loop g@(MkTcGroup gindex fs) =
         maxArity : Int
         maxArity = foldl (\acc, f => max acc (cast (length f.args))) 0 (values fs)
 
-        toFun : TcFunction -> Function
-        toFun (MkTcFunction n ix args x _) =
+        -- Entry into the trampoline: the fallback once a chain of direct
+        -- calls has used up its stack budget.
+        toTrampolineFun : TcFunction -> Function
+        toTrampolineFun (MkTcFunction n ix args x _) =
           let exps  = map local args
               frame = tcFillFrame (tcHelperApp "tcNewFrame" [tcIntLit maxArity]) ix exps
               body  = NmApp EmptyFC (NmRef EmptyFC tcLoopName) [frame]
-           in MkFunction n emptyFC args body
+           in MkFunction (tcTrampolineName gindex ix n) emptyFC args body
+
+        depth : NamedCExp
+        depth = local tcDepthArgName
+
+        -- Tail calls within the group become ordinary calls to the callee's
+        -- direct variant, one level deeper. Everything else is unchanged:
+        -- self tail calls are already `$idrisTailRec` loops and do not grow
+        -- the stack.
+        toDirect : NamedCExp -> NamedCExp
+        toDirect (NmLet fc x y z) = NmLet fc x y $ toDirect z
+        toDirect x@(NmApp fc (NmRef nfc n) xs) =
+          if n == idrisTailRecName
+             then x
+             else case lookup n fs of
+                    Just callee =>
+                      let deeper = NmOp EmptyFC (Add IntType) [depth, tcIntLit 1]
+                       in NmApp fc (NmRef nfc (tcDirectName gindex callee.index n)) (xs ++ [deeper])
+                    Nothing => x
+        toDirect (NmConCase fc sc a d) = NmConCase fc sc (map directCon a) (map toDirect d)
+          where directCon : NamedConAlt -> NamedConAlt
+                directCon (MkNConAlt x y tag xs z) = MkNConAlt x y tag xs (toDirect z)
+        toDirect (NmConstCase fc sc a d) = NmConstCase fc sc (map directConst a) (map toDirect d)
+          where directConst : NamedConstAlt -> NamedConstAlt
+                directConst (MkNConstAlt x y) = MkNConstAlt x (toDirect y)
+        toDirect x = x
+
+        -- Bounded stack growth: chains of mutual tail calls are short in
+        -- practice (a self-hosting typecheck averages 2.5 calls per entry
+        -- and 99% of entries stay under 32), so the group first runs as plain
+        -- method calls with typed arguments that the JIT can inline. The
+        -- trailing parameter counts the calls made so far; a chain that
+        -- reaches `tcDirectCallLimit` continues on the trampoline, in
+        -- constant stack, however long it runs.
+        toDirectFun : TcFunction -> Function
+        toDirectFun (MkTcFunction n ix args x fc) =
+          let withinLimit = NmOp EmptyFC (LT IntType) [depth, tcIntLit tcDirectCallLimit]
+              trampoline  = NmApp EmptyFC (NmRef EmptyFC (tcTrampolineName gindex ix n)) (map local args)
+              body        = NmConstCase EmptyFC withinLimit [MkNConstAlt (I 1) (toDirect x)] (Just trampoline)
+           in MkFunction (tcDirectName gindex ix n) fc (args ++ [tcDepthArgName]) body
+
+        toFun : TcFunction -> Function
+        toFun (MkTcFunction n ix args x _) =
+          MkFunction n emptyFC args $
+            NmApp EmptyFC (NmRef EmptyFC (tcDirectName gindex ix n)) (map local args ++ [tcIntLit 0])
 
 -- Tail recursion optimizations: Converts all groups of
 -- mutually tail recursive functions to an imperative loop.

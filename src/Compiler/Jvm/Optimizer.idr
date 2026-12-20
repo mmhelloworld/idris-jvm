@@ -2351,6 +2351,46 @@ inlineCallbackLambdasDef lambdas (name, fc, MkNmFun args body) =
   (name, fc, MkNmFun args (inlineCallbackLambdas lambdas body))
 inlineCallbackLambdasDef _ def = def
 
+-- A hole in a program that is compiled anyway becomes a definition that
+-- fails when it is used (`MkNmError`). No function is generated for such a
+-- definition, so its failing expression replaces each reference to it. The
+-- expression is closed, and arguments it is applied to are dropped.
+buildErrorDefMap : LazyList (Name, FC, NamedDef) -> SortedMap Name NamedCExp
+buildErrorDefMap defs = foldl add SortedMap.empty defs where
+  add : SortedMap Name NamedCExp -> (Name, FC, NamedDef) -> SortedMap Name NamedCExp
+  add acc (name, _, MkNmError expr) = SortedMap.insert name expr acc
+  add acc _ = acc
+
+inlineErrorDefs : SortedMap Name NamedCExp -> NamedCExp -> NamedCExp
+inlineErrorDefs errorDefs = go where
+  mutual
+    go : NamedCExp -> NamedCExp
+    go expr@(NmRef _ n) = fromMaybe expr (SortedMap.lookup n errorDefs)
+    go (NmApp fc f@(NmRef _ n) args) =
+      fromMaybe (NmApp fc f (go <$> args)) (SortedMap.lookup n errorDefs)
+    go (NmApp fc f args) = NmApp fc (go f) (go <$> args)
+    go (NmLam fc x body) = NmLam fc x (go body)
+    go (NmLet fc x val body) = NmLet fc x (go val) (go body)
+    go (NmCon fc n ci tag args) = NmCon fc n ci tag (go <$> args)
+    go (NmOp fc op args) = NmOp fc op (map go args)
+    go (NmExtPrim fc n args) = NmExtPrim fc n (go <$> args)
+    go (NmForce fc reason t) = NmForce fc reason (go t)
+    go (NmDelay fc reason t) = NmDelay fc reason (go t)
+    go (NmConCase fc sc alts def) = NmConCase fc (go sc) (goConAlt <$> alts) (go <$> def)
+    go (NmConstCase fc sc alts def) = NmConstCase fc (go sc) (goConstAlt <$> alts) (go <$> def)
+    go e = e
+
+    goConAlt : NamedConAlt -> NamedConAlt
+    goConAlt (MkNConAlt n ci tag args body) = MkNConAlt n ci tag args (go body)
+
+    goConstAlt : NamedConstAlt -> NamedConstAlt
+    goConstAlt (MkNConstAlt c body) = MkNConstAlt c (go body)
+
+inlineErrorDefsDef : SortedMap Name NamedCExp -> (Name, FC, NamedDef) -> (Name, FC, NamedDef)
+inlineErrorDefsDef errorDefs (name, fc, MkNmFun args body) =
+  (name, fc, MkNmFun args (inlineErrorDefs errorDefs body))
+inlineErrorDefsDef _ def = def
+
 -- `Compiler.TailRec` reuses one `TcContinue_<arity>` constructor name for
 -- every continuation of that arity within a mutual tail-recursion group,
 -- distinguishing continuations by tag alone.  The backend emits one class
@@ -2400,7 +2440,9 @@ uniquifyTcContinueDef def = def
 export
 optimize : String -> LazyList (Name, FC, NamedDef) -> LazyList (Name, FC, NamedDef)
 optimize programName allDefs =
-  let callbackLambdas = buildCallbackLambdaMap allDefs
+  let errorDefs = buildErrorDefMap allDefs
+      allDefs = if null errorDefs then allDefs else inlineErrorDefsDef errorDefs <$> allDefs
+      callbackLambdas = buildCallbackLambdaMap allDefs
       inlinedDefs = inlineCallbackLambdasDef callbackLambdas <$> allDefs
       tailRecOptimizedDefs = concatMap (Lazy.fromList . optimizeTailRecursion programName) inlinedDefs
       tailCallOptimizedDefs = TailRec.functions tailRecLoopFunctionName $ toList tailRecOptimizedDefs

@@ -9,9 +9,9 @@ Issue2041:5:17--5:19
  5 | main = putStrLn ex
                      ^^
 
-Main> Encountered unimplemented hole Main.{n:1}
-Warning: compiling hole Main.{n:1}
-Main> Encountered unimplemented hole Main.{n:2}
-Warning: compiling hole Main.{n:2}
+Main> Warning: compiling hole Main.{n:1}
+ERROR: Encountered unimplemented hole Main.{n:1}
+Main> Warning: compiling hole Main.{n:2}
+ERROR: Encountered unimplemented hole Main.{n:2}
 Main> 
 Bye for now!

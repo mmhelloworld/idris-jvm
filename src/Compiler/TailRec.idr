@@ -214,6 +214,7 @@ toGroup funMap (groupIndex,functions) =
 -- Returns the connected components of the tail call graph
 -- of a set of toplevel function definitions.
 -- Every `TcGroup` consists of a set of mutually tail-recursive functions.
+export
 tailCallGroups :  List (Name, FC, List Name, NamedCExp) -> List TcGroup
 tailCallGroups funs =
   let funMap = M.fromList $ map (\(name, fc, args, exp) => (name, (name, fc, args, exp))) funs

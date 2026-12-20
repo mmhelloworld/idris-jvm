@@ -519,10 +519,17 @@ perrorRaw (CantSolveGoal fc gam env g reason)
          put Ctxt defs
          case reason of
               Nothing => pure res
-              Just r => do rdesc <- perrorRaw r
+              Just r => do rdesc <- perrorRaw !(withSimilarNames r)
                            pure (res <+> line <+>
                                  (reflow "Possible cause:" <++> rdesc))
   where
+    -- The search for implementations doesn't look for similar names when it
+    -- finds an undefined one, since it mostly recovers from that. Here the
+    -- error is shown, so look for them now.
+    withSimilarNames : Error -> Core Error
+    withSimilarNames (UndefinedName nameFC n) = catch (undefinedName nameFC n) pure
+    withSimilarNames err = pure err
+
     -- For display, we don't want to see the full top level type; just the
     -- return type
     dropEnv : {vars : _} ->

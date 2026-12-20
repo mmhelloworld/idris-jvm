@@ -149,9 +149,7 @@ public final class IdrisBuffer {
     public void copy(int start, int length, IdrisBuffer to, int location) {
         if (location >= 0 && location + length <= to.size()) {
             to.buffer.position(location);
-            for (int i = start; i < start + length; i++) {
-                to.buffer.put(this.buffer.get(i));
-            }
+            to.buffer.put(this.buffer.slice(start, length));
         }
     }
 

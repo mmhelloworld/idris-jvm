@@ -3,6 +3,7 @@ module Compiler.Jvm.Codegen
 import Compiler.Common
 import Compiler.CompileExpr
 import Compiler.Inline
+import Compiler.TailRec
 import Compiler.NoMangle
 
 import Core.Context
@@ -3577,6 +3578,14 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
                        -- spec would be created — to keep it off the per-site
                        -- hot path.
                        else if containsTypeCase body
+                       then pure (ps, Nothing)
+                       -- Members of a tail-call group are among the largest
+                       -- functions of a program (evaluators, unifiers), and
+                       -- their arguments were untyped frame slots before the
+                       -- group ran on direct calls. Typed copies of them cost
+                       -- a fifth of code generation time for a self-hosting
+                       -- build and did not make the built compiler faster.
+                       else if isTcDirectName callee
                        then pure (ps, Nothing)
                        else
                          let sig     = mkSpecSig def callee fnType (cast $ length existing)

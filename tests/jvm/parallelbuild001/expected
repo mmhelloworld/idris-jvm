@@ -1,0 +1,53 @@
+1/8: Building Base (src/Base.idr)
+2/8: Building A (src/A.idr)
+3/8: Building B (src/B.idr)
+4/8: Building Left (src/Left.idr)
+5/8: Building C (src/C.idr)
+6/8: Building D (src/D.idr)
+7/8: Building Right (src/Right.idr)
+Warning: Deprecation warning: Base.oldStep is deprecated and will be removed in a future version.
+
+8/8: Building Main (src/Main.idr)
+Now compiling the executable: parallel
+parallel: same as serial
+1/8: Building Base (src/Base.idr)
+2/8: Building A (src/A.idr)
+3/8: Building B (src/B.idr)
+4/8: Building Left (src/Left.idr)
+5/8: Building C (src/C.idr)
+6/8: Building D (src/D.idr)
+7/8: Building Right (src/Right.idr)
+Warning: Deprecation warning: Base.oldStep is deprecated and will be removed in a future version.
+
+8/8: Building Main (src/Main.idr)
+Now compiling the executable: parallel
+(5, 8)
+1/4: Building Good (broken/Good.idr)
+2/4: Building Other (broken/Other.idr)
+Error: While processing right hand side of other. When unifying:
+    Nat
+and:
+    String
+Mismatch between: Nat and String.
+
+Other:7:9--7:13
+ 3 | import Good
+ 4 |
+ 5 | export
+ 6 | other : String
+ 7 | other = good
+             ^^^^
+
+broken-parallel: same as broken-serial
+default:
+Typechecking with 1 worker(s)
+option:
+Typechecking with 4 worker(s)
+environment:
+Typechecking with 3 worker(s)
+option before environment:
+Typechecking with 2 worker(s)
+zero:
+Typechecking with 1 worker(s)
+option after the command:
+Typechecking with 4 worker(s)

@@ -4,20 +4,12 @@ import public Core.FC
 import public Core.Name
 import public Core.Name.Scoped
 
-import Idris.Pretty.Annotations
-
-import Data.List
-import Data.SnocList
-import Data.Nat
+import Data.Maybe
 import Data.String
-import Data.Vect
-import Decidable.Equality
 
 import Libraries.Data.NameMap
 import Libraries.Text.PrettyPrint.Prettyprinter
 import Libraries.Text.PrettyPrint.Prettyprinter.Util
-import Libraries.Text.Bounded
-import Libraries.Data.String.Extra
 
 import Libraries.Data.List.SizeOf
 import Libraries.Data.SnocList.SizeOf
@@ -294,13 +286,13 @@ Show PartialReason where
   show (BadCall [n])
       = "possibly not terminating due to call to " ++ show n
   show (BadCall ns)
-      = "possibly not terminating due to calls to " ++ showSep ", " (map show ns)
+      = "possibly not terminating due to calls to " ++ joinBy ", " (map show ns)
   show (BadPath [_] n)
       = "possibly not terminating due to call to " ++ show n
   show (BadPath init n)
-      = "possibly not terminating due to function " ++ show n ++ " being reachable via " ++ showSep " -> " (map show init)
+      = "possibly not terminating due to function " ++ show n ++ " being reachable via " ++ joinBy " -> " (map show init)
   show (RecPath loop)
-      = "possibly not terminating due to recursive path " ++ showSep " -> " (map (show . snd) loop)
+      = "possibly not terminating due to recursive path " ++ joinBy " -> " (map (show . snd) loop)
 
 export
 Pretty Void PartialReason where
@@ -349,7 +341,7 @@ Show Covering where
   show (NonCoveringCall [f])
      = "not covering due to call to function " ++ show f
   show (NonCoveringCall cs)
-     = "not covering due to calls to functions " ++ showSep ", " (map show cs)
+     = "not covering due to calls to functions " ++ joinBy ", " (map show cs)
 
 export
 Pretty Void Covering where

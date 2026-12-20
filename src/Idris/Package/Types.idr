@@ -7,7 +7,6 @@ import Data.Maybe
 import Data.String
 import Data.List1
 import Idris.Version
-import Libraries.Data.String.Extra
 import Libraries.Text.PrettyPrint.Prettyprinter
 import Libraries.Text.PrettyPrint.Prettyprinter.Util
 
@@ -21,7 +20,7 @@ data PkgVersion = MkPkgVersion (List1 Nat)
 
 export
 Show PkgVersion where
-  show (MkPkgVersion vs) = showSep "." (map show (forget vs))
+  show (MkPkgVersion vs) = joinBy "." (map show (forget vs))
 
 export
 Pretty Void PkgVersion where
@@ -182,6 +181,7 @@ record PkgDesc where
   executable : Maybe String -- name of executable
   options : Maybe (FC, String)
   sourcedir : Maybe String
+  datadir : Maybe String
   builddir : Maybe String
   outputdir : Maybe String
   prebuild : Maybe (FC, String) -- Script to run before building
@@ -200,7 +200,7 @@ initPkgDesc pname
                 Nothing Nothing Nothing Nothing Nothing
                 [] []
                 Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
-                Nothing Nothing Nothing Nothing Nothing Nothing
+                Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 ||| The JVM classes named by the `jvmimports` field, as internal names (`java/util/ArrayList`).
 export
@@ -227,6 +227,7 @@ Show PkgDesc where
              maybe "" (\m => "Exec: " ++ m ++ "\n") (executable pkg) ++
              maybe "" (\m => "Opts: " ++ snd m ++ "\n") (options pkg) ++
              maybe "" (\m => "SourceDir: " ++ m ++ "\n") (sourcedir pkg) ++
+             maybe "" (\m => "DataDir: " ++ m ++ "\n") (datadir pkg) ++
              maybe "" (\m => "BuildDir: " ++ m ++ "\n") (builddir pkg) ++
              maybe "" (\m => "OutputDir: " ++ m ++ "\n") (outputdir pkg) ++
              maybe "" (\m => "Prebuild: " ++ snd m ++ "\n") (prebuild pkg) ++
@@ -268,6 +269,7 @@ Pretty Void PkgDesc where
     , strField "executable"  desc.executable
     , strField "opts"        (snd <$> desc.options)
     , strField "sourcedir"   desc.sourcedir
+    , strField "datadir"     desc.datadir
     , strField "builddir"    desc.builddir
     , strField "outputdir"   desc.outputdir
 
@@ -321,7 +323,7 @@ Pretty Void PkgDesc where
     verSeqField nm = field {printEquals=False} nm . map pretty
 
     strField : String -> Maybe String -> Doc Void
-    strField nm = field nm . map (pretty . show)
+    strField nm = field nm . map (dquotes . pretty)
 
     seqField : Pretty Void a => String -> List a -> Doc Void
     seqField nm [] = hsep [ pretty "--", pretty nm, equals ]

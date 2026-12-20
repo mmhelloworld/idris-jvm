@@ -1,0 +1,3 @@
+package broken
+sourcedir = "broken"
+modules = Top, Other

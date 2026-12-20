@@ -4,18 +4,15 @@ import Algebra
 
 import Core.FC
 
-import Core.Name
 import Core.Name.Scoped
-import Core.Name.CompatibleVars
 import Core.TT.Binder
 import Core.TT.Primitive
 import Core.TT.Var
 
 import Data.List
-import Data.SnocList
+import Data.String
 
 import Libraries.Data.List.SizeOf
-import Libraries.Data.SnocList.SizeOf
 
 %default total
 
@@ -322,6 +319,15 @@ getFnArgs tm = getFA [] tm
     getFA args tm = (tm, args)
 
 export
+getFnArgsWithFC : Term vars -> (Term vars, List (FC, Term vars))
+getFnArgsWithFC tm = getFA [] tm
+  where
+    getFA : List (FC, Term vars) -> Term vars ->
+            (Term vars, List (FC, Term vars))
+    getFA args (App fc f a) = getFA ((fc, a) :: args) f
+    getFA args tm = (tm, args)
+
+export
 getFn : Term vars -> Term vars
 getFn (App _ f a) = getFn f
 getFn tm = tm
@@ -558,5 +564,5 @@ covering
       showApp (TType _ u) [] = "Type"
       showApp _ [] = "???"
       showApp f args = "(" ++ assert_total (show f) ++ " " ++
-                        assert_total (showSep " " (map show args))
+                        assert_total (joinBy " " (map show args))
                      ++ ")"

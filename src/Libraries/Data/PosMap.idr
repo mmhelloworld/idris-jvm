@@ -8,8 +8,6 @@ module Libraries.Data.PosMap
 
 import Core.FC
 
-import Data.List
-
 %hide Prelude.Ops.infixr.(<|)
 %hide Prelude.Ops.infixl.(|>)
 
@@ -21,6 +19,18 @@ export infixl 5 |>, :>
 public export
 FileRange : Type
 FileRange = (FilePos, FilePos)
+
+-- The comparisons below are called many times for each position that is
+-- recorded, so they don't go through the `Ord` implementation for pairs.
+
+||| Same as `(<)`
+before : FilePos -> FilePos -> Bool
+before (line, col) (line', col') = line < line' || (line == line' && col < col')
+
+||| Same as `(<)`
+rangeBefore : FileRange -> FileRange -> Bool
+rangeBefore (low, high) (low', high')
+    = before low low' || (not (before low' low) && before high high')
 
 ||| Type for rightmost intervals, ordered by their low endpoints and annotated
 ||| with the maximum of the high endpoints.
@@ -41,7 +51,7 @@ Semigroup RMFileRange where
   --    serving as signpost keys.
   -- 2) the operation on high endpoints returns the maximum of the endpoints,
   --    thus the FingerTree behaves as a max-priority queue.
-  (MkRange low high) <+> (MkRange low' high') = MkRange low' (max high high')
+  (MkRange low high) <+> (MkRange low' high') = MkRange low' (if before high' high then high else high')
 
 data Interval = MkInterval RMFileRange | NoInterval
 
@@ -535,11 +545,11 @@ Show a => Show (PosMap a) where
   showPrec p xs = showCon p "fromList" $ showArg (foldr (::) [] xs)
 
 larger : FileRange -> Interval -> Bool
-larger i (MkInterval (MkRange k _)) = k >= i
+larger i (MkInterval (MkRange k _)) = not (rangeBefore k i)
 larger i NoInterval = False
 
 larger' : FileRange -> Interval -> Bool
-larger' i (MkInterval (MkRange k _)) = k > i
+larger' i (MkInterval (MkRange k _)) = rangeBefore i k
 larger' i NoInterval = False
 
 ||| Inserts a new element in the map, in lexicographical order.
@@ -574,7 +584,7 @@ union : Measure a => PosMap a -> PosMap a -> PosMap a
 union xs ys = merge1 xs ys
 
 atleast : FilePos -> Interval -> Bool
-atleast k (MkInterval (MkRange _ high)) = k <= high
+atleast k (MkInterval (MkRange _ high)) = not (before high k)
 atleast k NoInterval = False
 
 greater : FilePos -> Interval -> Bool

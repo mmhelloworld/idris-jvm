@@ -24,7 +24,7 @@ import Data.String
 import Data.Vect
 import Debug.Trace
 import Language.JSON
-import Libraries.Data.SortedMap
+import Data.SortedMap
 import Libraries.Utils.Path
 
 import System.FFI

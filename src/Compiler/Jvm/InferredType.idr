@@ -70,12 +70,12 @@ mutual
   export
   Show InferredFunctionType where
     show (MkInferredFunctionType returnType argumentTypes) =
-      assert_total $ showSep " -> " (show <$> (argumentTypes ++ [returnType]))
+      assert_total $ joinBy " -> " (show <$> (argumentTypes ++ [returnType]))
 
   export
   Show JavaLambdaType where
     show (MkJavaLambdaType intf method methodType implementationType) =
-      showSep " " ["Lambda", show intf, method, show methodType, show implementationType]
+      joinBy " " ["Lambda", show intf, method, show methodType, show implementationType]
 
   export
   Show InferredType where
@@ -88,7 +88,7 @@ mutual
       show IFloat = "float"
       show IDouble = "double"
       show (IRef clsName _ []) = clsName
-      show (IRef clsName _ typeParams) = assert_total (clsName ++ "<" ++ showSep ", " (show <$> typeParams) ++ ">")
+      show (IRef clsName _ typeParams) = assert_total (clsName ++ "<" ++ joinBy ", " (show <$> typeParams) ++ ">")
       show (IArray elemTy) = "Array " ++ show elemTy
       show (IFunction lambdaTy) = assert_total $ "Function " ++ show lambdaTy
       show IUnknown = "unknown"
@@ -195,6 +195,11 @@ public export
 idrisObjectClass : String
 idrisObjectClass = getRuntimeClass "IdrisObject"
 
+||| Superclass of the data constructor classes that keep their id in a field
+public export
+idrisConstructorClass : String
+idrisConstructorClass = getRuntimeClass "IdrisConstructor"
+
 %inline
 public export
 arraysClass : String
@@ -232,6 +237,17 @@ Monoid InferredType where
 export
 %foreign "jvm:.indexOf(java/lang/String int int),java/lang/String"
 indexOf : String -> Int -> Int
+
+%foreign "jvm:.lastIndexOf(java/lang/String int int),java/lang/String"
+lastIndexOf : String -> Int -> Int
+
+%foreign "jvm:.substring(java/lang/String int java/lang/String),java/lang/String"
+substringFrom : String -> Int -> String
+
+||| The part of a class name after its package
+export
+simpleClassName : String -> String
+simpleClassName className = substringFrom className (lastIndexOf className (cast '/') + 1)
 
 export
 %foreign "jvm:.replaceAll,java/lang/String"
@@ -335,11 +351,11 @@ parse desc =
 mutual
   createExtPrimTypeSpecFn : InferredFunctionType -> String
   createExtPrimTypeSpecFn (MkInferredFunctionType returnType parameterTypes) =
-    showSep "->" (createExtPrimTypeSpec <$> parameterTypes) ++ "->" ++ createExtPrimTypeSpec returnType
+    joinBy "->" (createExtPrimTypeSpec <$> parameterTypes) ++ "->" ++ createExtPrimTypeSpec returnType
 
   createTypeParamsSpec : List InferredType -> String
   createTypeParamsSpec [] = ""
-  createTypeParamsSpec typeParams = "<" ++ showSep ", " (createExtPrimTypeSpec <$> typeParams) ++ ">"
+  createTypeParamsSpec typeParams = "<" ++ joinBy ", " (createExtPrimTypeSpec <$> typeParams) ++ ">"
 
   export
   createExtPrimTypeSpec : InferredType -> String
@@ -355,7 +371,7 @@ mutual
   createExtPrimTypeSpec (IRef ty Interface params) = "i:" ++ ty ++ createTypeParamsSpec params
   createExtPrimTypeSpec (IRef ty _ params) = ty ++ createTypeParamsSpec params
   createExtPrimTypeSpec (IFunction (MkJavaLambdaType intf method methodType implementationType)) =
-    "λ" ++ showSep "," [createExtPrimTypeSpec intf, method, createExtPrimTypeSpecFn methodType,
+    "λ" ++ joinBy "," [createExtPrimTypeSpec intf, method, createExtPrimTypeSpecFn methodType,
       createExtPrimTypeSpecFn implementationType]
   createExtPrimTypeSpec (IArray ty) = "[" ++ createExtPrimTypeSpec ty
   createExtPrimTypeSpec IUnknown = createExtPrimTypeSpec inferredObjectType

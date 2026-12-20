@@ -48,7 +48,6 @@ import static java.nio.file.attribute.PosixFilePermission.OWNER_READ;
 import static java.nio.file.attribute.PosixFilePermission.OWNER_WRITE;
 import static java.util.Arrays.asList;
 import static java.util.Collections.singletonList;
-import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static java.util.stream.Collectors.toSet;
 
@@ -280,13 +279,8 @@ public final class ChannelIo implements ReadableByteChannel, WritableByteChannel
 
     @Override
     public char readChar() {
-        return (char) withExceptionHandling(() -> {
-            char c = byteBufferIo.getChar();
-            if (c == (char) -1) {
-                throw new EOFException();
-            }
-            return c;
-        }, -1);
+        // As with C's fgetc, the end of the file is not an error: it is reported by isEof
+        return (char) withExceptionHandling(() -> byteBufferIo.getChar(), -1);
     }
 
     @Override
@@ -430,8 +424,9 @@ public final class ChannelIo implements ReadableByteChannel, WritableByteChannel
         return (int) attributes.lastAccessTime().to(SECONDS);
     }
 
+    // The *Nsec methods return the nanoseconds within the second that the *Sec methods return, as in C's timespec
     public static int getAccessTimeNsec(BasicFileAttributes attributes) {
-        return (int) attributes.lastAccessTime().to(NANOSECONDS);
+        return attributes.lastAccessTime().toInstant().getNano();
     }
 
     public static int getModifiedTimeSec(BasicFileAttributes attributes) {
@@ -439,7 +434,7 @@ public final class ChannelIo implements ReadableByteChannel, WritableByteChannel
     }
 
     public static int getModifiedTimeNsec(BasicFileAttributes attributes) {
-        return (int) attributes.lastModifiedTime().to(NANOSECONDS);
+        return attributes.lastModifiedTime().toInstant().getNano();
     }
 
     public static int getCreationTimeSec(BasicFileAttributes attributes) {
@@ -447,7 +442,7 @@ public final class ChannelIo implements ReadableByteChannel, WritableByteChannel
     }
 
     public static int getCreationTimeNsec(BasicFileAttributes attributes) {
-        return (int) attributes.creationTime().to(NANOSECONDS);
+        return attributes.creationTime().toInstant().getNano();
     }
 
     @Override

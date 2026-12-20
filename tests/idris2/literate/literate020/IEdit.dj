@@ -27,3 +27,7 @@ data Foobar = MkFoo
 showFooBar : Foobar -> String
 showFooBar MkFoo = "MkFoo"
 ```
+
+<!-- idris
+%search_timeout 10000
+-->

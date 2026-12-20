@@ -1,13 +1,8 @@
 module TTImp.ProcessType
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Hash
 import Core.Metadata
-import Core.Normalise
-import Core.TT
 import Core.UnifyState
 import Core.Value
 
@@ -20,8 +15,6 @@ import TTImp.Elab
 import TTImp.ProcessFnOpt
 import TTImp.TTImp
 
-import Data.List
-import Data.List1
 import Data.String
 import Libraries.Data.NameMap
 import Libraries.Data.NatSet
@@ -43,9 +36,9 @@ getFnString tm
          let gstr = gnf Env.empty (PrimVal fc $ PrT StringType)
          etm <- checkTerm inidx InExpr [] (MkNested []) Env.empty tm gstr
          defs <- get Ctxt
-         case !(nf defs Env.empty etm) of
+         case !(nfOpts withAll defs Env.empty etm) of
               NPrimVal fc (Str st) => pure st
-              _ => throw (GenericMsg fc "%foreign calling convention must evaluate to a String")
+              x => throw (GenericMsg fc "%foreign calling convention must evaluate to a String (\{ show x })")
 
 -- If it's declared as externally defined, set the definition to
 -- ExternFn <arity>, where the arity is assumed to be fixed (i.e.

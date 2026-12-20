@@ -11,8 +11,8 @@ import Compiler.Jvm.Asm
 import Compiler.Jvm.Jname
 import Compiler.Jvm.Tree
 
-import Libraries.Data.SortedMap
-import Libraries.Data.SortedSet
+import Data.SortedMap
+import Data.SortedSet
 import Data.Vect
 
 parameters (defs: SortedMap String NamedDef)

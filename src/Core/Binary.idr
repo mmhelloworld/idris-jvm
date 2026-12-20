@@ -4,17 +4,13 @@
 module Core.Binary
 
 import public Core.Binary.Prims
-import Core.Context
 import Core.Context.Log
-import Core.Core
-import Core.Name.Namespace
 import Core.Options
-import Core.TT
 import Core.TTC
 import Core.UnifyState
 
-import Data.List
 import Data.String
+import Data.SortedSet
 
 import System.File
 
@@ -56,27 +52,12 @@ record TTCFile extra where
   pairnames : Maybe PairNames
   rewritenames : Maybe RewriteNames
   primnames : PrimNames
-  foreignImpl : List (Name, String)
+  foreignImpl : SortedSet (Name, String)
   namedirectives : List (Name, List String)
-  cgdirectives : List (CG, String)
+  cgdirectives : SortedSet (CG, String)
   transforms : List (Name, Transform)
   foreignExports : List (Name, (List (String, String)))
   extraData : extra
-
-HasNames a => HasNames (List a) where
-  full c ns = full_aux c [] ns
-    where full_aux : Context -> List a -> List a -> Core (List a)
-          full_aux c res [] = pure (reverse res)
-          full_aux c res (n :: ns) = full_aux c (!(full c n):: res) ns
-
-
-  resolved c ns = resolved_aux c [] ns
-    where resolved_aux : Context -> List a -> List a -> Core (List a)
-          resolved_aux c res [] = pure (reverse res)
-          resolved_aux c res (n :: ns) = resolved_aux c (!(resolved c n) :: res) ns
-HasNames (Int, FC, Name) where
-  full c (i, fc, n) = pure (i, fc, !(full c n))
-  resolved c (i, fc, n) = pure (i, fc, !(resolved c n))
 
 HasNames (Name, Bool) where
   full c (n, b) = pure (!(full c n), b)
@@ -86,13 +67,9 @@ HasNames (Name, List a) where
   full c (n, b) = pure (!(full c n), b)
   resolved c (n, b) = pure (!(resolved c n), b)
 
-HasNames (Name, Transform) where
+[Transform] HasNames (Name, Transform) where
   full c (n, b) = pure (!(full c n), !(full c b))
   resolved c (n, b) = pure (!(resolved c n), !(resolved c b))
-
-HasNames (Name, Name, Bool) where
-  full c (n1, n2, b) = pure (!(full c n1), !(full c n2), b)
-  resolved c (n1, n2, b) = pure (!(resolved c n1), !(resolved c n2), b)
 
 HasNames e => HasNames (TTCFile e) where
   full gam (MkTTCFile version totalReq sourceHash ifaceHash iHashes incData
@@ -104,16 +81,16 @@ HasNames e => HasNames (TTCFile e) where
                       fexp extra)
       = pure $ MkTTCFile version totalReq sourceHash ifaceHash iHashes incData
                          context userHoles
-                         !(traverse (full gam) autoHints)
-                         !(traverse (full gam) typeHints)
+                         !(full gam autoHints)
+                         !(full gam typeHints)
                          imported nextVar currentNS nestedNS
                          !(fullPair gam pairnames)
                          !(fullRW gam rewritenames)
                          !(fullPrim gam primnames)
-                         !(traverse fullForeign foreignImpl)
+                         (SortedSet.fromList !(traverse fullForeign $ Prelude.toList foreignImpl))
                          !(full gam namedirectives)
                          cgdirectives
-                         !(full gam trans)
+                         !(traverse (full @{Transform} gam) trans)
                          !(full gam fexp)
                          !(full gam extra)
     where
@@ -152,16 +129,16 @@ HasNames e => HasNames (TTCFile e) where
                       fexp extra)
       = pure $ MkTTCFile version totalReq sourceHash ifaceHash iHashes incData
                          context userHoles
-                         !(traverse (resolved gam) autoHints)
-                         !(traverse (resolved gam) typeHints)
+                         !(resolved gam autoHints)
+                         !(resolved gam typeHints)
                          imported nextVar currentNS nestedNS
                          !(resolvedPair gam pairnames)
                          !(resolvedRW gam rewritenames)
                          !(resolvedPrim gam primnames)
-                         !(traverse resolvedForeign foreignImpl)
+                         (SortedSet.fromList !(traverse resolvedForeign $ Prelude.toList foreignImpl))
                          !(resolved gam namedirectives)
                          cgdirectives
-                         !(resolved gam trans)
+                         !(traverse (resolved @{Transform} gam) trans)
                          !(resolved gam fexp)
                          !(resolved gam extra)
     where
@@ -214,9 +191,9 @@ writeTTCFile b file_in
            toBuf (pairnames file)
            toBuf (rewritenames file)
            toBuf (primnames file)
-           toBuf (foreignImpl file)
+           toBuf (Prelude.toList $ foreignImpl file)
            toBuf (namedirectives file)
-           toBuf (cgdirectives file)
+           toBuf (Prelude.toList $ cgdirectives file)
            toBuf (transforms file)
            toBuf (foreignExports file)
 
@@ -244,7 +221,7 @@ readTTCFile readall file as b
                                    0 (mkNamespace "") [] Nothing
                                    Nothing
                                    (MkPrimNs Nothing Nothing Nothing Nothing Nothing Nothing Nothing)
-                                   [] [] [] [] [] ex)
+                                   empty [] empty [] [] ex)
               else do
                  defs <- fromBuf
                  uholes <- fromBuf
@@ -256,9 +233,9 @@ readTTCFile readall file as b
                  pns <- fromBuf
                  rws <- fromBuf
                  prims <- fromBuf
-                 foreignImpl <- fromBuf
+                 let foreignImpl = SortedSet.fromList !(fromBuf)
                  nds <- fromBuf
-                 cgds <- fromBuf
+                 let cgds = SortedSet.fromList (!fromBuf)
                  trans <- fromBuf
                  fexp <- fromBuf
                  pure (MkTTCFile ver totalReq
@@ -406,8 +383,9 @@ updatePrims : {auto c : Ref Ctxt Defs} -> PrimNames -> Core ()
 updatePrims p = update Ctxt { options->primnames $= updatePrimNames p }
 
 export
-updateForeignImpl : {auto c : Ref Ctxt Defs} -> List (Name, String) -> Core ()
-updateForeignImpl xs = update Ctxt { options->foreignImpl $= (xs ++) }
+updateForeignImpl : {auto c : Ref Ctxt Defs} -> SortedSet (Name, String) -> Core ()
+updateForeignImpl xs =
+    update Ctxt { options->foreignImpl $= union xs }
 
 export
 updateNameDirectives : {auto c : Ref Ctxt Defs} ->
@@ -419,25 +397,13 @@ updateNameDirectives ((t, ns) :: nds)
 
 export
 updateCGDirectives : {auto c : Ref Ctxt Defs} ->
-                     List (CG, String) -> Core ()
-updateCGDirectives cgs = update Ctxt { cgdirectives $= nub . (cgs ++) }
+                     SortedSet (CG, String) -> Core ()
+updateCGDirectives cgs = update Ctxt { cgdirectives $= union cgs }
 
 export
 updateTransforms : {auto c : Ref Ctxt Defs} ->
                    List (Name, Transform) -> Core ()
-updateTransforms [] = pure ()
-updateTransforms ((n, t) :: ts)
-    = do addT !(toResolvedNames n) !(toResolvedNames t)
-         updateTransforms ts
-  where
-    addT : Name -> Transform -> Core ()
-    addT n t
-        = do defs <- get Ctxt
-             case lookup n (transforms defs) of
-                  Nothing =>
-                     put Ctxt ({ transforms $= insert n [t] } defs)
-                  Just ts =>
-                     put Ctxt ({ transforms $= insert n (t :: ts) } defs)
+updateTransforms ts = update Ctxt { pendingTransforms $= (++ ts) }
 
 export
 updateFExports : {auto c : Ref Ctxt Defs} ->

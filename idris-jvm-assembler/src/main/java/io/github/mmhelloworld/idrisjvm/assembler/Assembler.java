@@ -179,33 +179,28 @@ import static org.objectweb.asm.Opcodes.T_FLOAT;
 import static org.objectweb.asm.Opcodes.T_INT;
 import static org.objectweb.asm.Opcodes.T_LONG;
 import static org.objectweb.asm.Opcodes.T_SHORT;
-import static org.objectweb.asm.Opcodes.V10;
-import static org.objectweb.asm.Opcodes.V11;
-import static org.objectweb.asm.Opcodes.V12;
-import static org.objectweb.asm.Opcodes.V13;
-import static org.objectweb.asm.Opcodes.V14;
-import static org.objectweb.asm.Opcodes.V15;
-import static org.objectweb.asm.Opcodes.V16;
-import static org.objectweb.asm.Opcodes.V17;
-import static org.objectweb.asm.Opcodes.V18;
-import static org.objectweb.asm.Opcodes.V19;
-import static org.objectweb.asm.Opcodes.V1_8;
-import static org.objectweb.asm.Opcodes.V20;
-import static org.objectweb.asm.Opcodes.V21;
-import static org.objectweb.asm.Opcodes.V22;
-import static org.objectweb.asm.Opcodes.V23;
-import static org.objectweb.asm.Opcodes.V24;
-import static org.objectweb.asm.Opcodes.V25;
-import static org.objectweb.asm.Opcodes.V26;
-import static org.objectweb.asm.Opcodes.V9;
 
 public final class Assembler {
   private static final int CLOSE_CURLY_BRACE = 125;
   private static final int ICONST_MAX = 5;
   private static final boolean SHOULD_DEBUG;
 
+  private static final String IDRIS_CONSTRUCTOR_CLASS =
+    "io/github/mmhelloworld/idrisjvm/runtime/IdrisConstructor";
+  // The terminal library calls native code, which newer Java versions warn about and are going to refuse
+  // without this option
+  private static final String NATIVE_ACCESS_OPTION = "--enable-native-access=ALL-UNNAMED";
+  private static final int OLDEST_TARGET_JAVA_VERSION = 8;
+  // The class file version of Java 8 is 52
+  private static final int CLASS_VERSION_OFFSET = 44;
+  // First Java version where a constructor id is reliably read from a field, see `IdrisConstructor`
+  private static final int CONSTRUCTOR_ID_FIELD_JAVA_VERSION = 26;
+
   // Read by the compiler through FFI (Compiler.Jvm.Asm.javaClassFileVersion), so it must stay public
   public static final int JAVA_VERSION = getClassVersion(Integer.parseInt(IdrisSystem.getEnv("IDRIS_JVM_TARGET_VERSION", Integer.toString(Runtime.version().feature()))));
+
+  // Read by the compiler through FFI (Compiler.Jvm.Asm.constructorIdFieldClassFileVersion), so it must stay public
+  public static final int CONSTRUCTOR_ID_FIELD_CLASS_VERSION = getClassVersion(CONSTRUCTOR_ID_FIELD_JAVA_VERSION);
 
   static {
     String shouldDebug = System.getProperty("IDRIS_JVM_DEBUG", System.getenv("IDRIS_JVM_DEBUG"));
@@ -272,30 +267,12 @@ public final class Assembler {
   }
 
   private static int getClassVersion(int javaVersion) {
-    // CHECKSTYLE:OFF: MagicNumber
-    return switch (javaVersion) {
-      case 8 -> V1_8;
-      case 9 -> V9;
-      case 10 -> V10;
-      case 11 -> V11;
-      case 12 -> V12;
-      case 13 -> V13;
-      case 14 -> V14;
-      case 15 -> V15;
-      case 16 -> V16;
-      case 17 -> V17;
-      case 18 -> V18;
-      case 19 -> V19;
-      case 20 -> V20;
-      case 21 -> V21;
-      case 22 -> V22;
-      case 23 -> V23;
-      case 24 -> V24;
-      case 25 -> V25;
-      case 26 -> V26;
-      default -> throw new IdrisJvmException("Unsupported target Java version " + javaVersion);
-    };
-    // CHECKSTYLE:ON: MagicNumber
+    if (javaVersion < OLDEST_TARGET_JAVA_VERSION) {
+      throw new IdrisJvmException("Unsupported target Java version " + javaVersion);
+    }
+    // Class file versions have gone up by one with each Java version, so this
+    // also covers versions that are newer than the ASM library
+    return javaVersion + CLASS_VERSION_OFFSET;
   }
 
   private static void createWindowsExecutable(String directoryName, String fileName, String mainClass,
@@ -315,7 +292,7 @@ public final class Assembler {
     var clearCdsOpts = "set \"CDS_OPTS=\"";
     var setCdsOpts = "if \"%IDRIS2_JVM_CLASSPATH%\"==\"\" set \"CDS_OPTS=-Xlog:cds*=off -XX:+AutoCreateSharedArchive"
       + " -XX:SharedArchiveFile=%APP_DIR%\\" + fileName + ".jsa\"";
-    var javaCommand = Stream.of("java", "-XX:+UseParallelGC", "%CDS_OPTS%", "%JAVA_OPTS%", javaOpts,
+    var javaCommand = Stream.of("java", "-XX:+UseParallelGC", NATIVE_ACCESS_OPTION, "%CDS_OPTS%", "%JAVA_OPTS%", javaOpts,
         "-cp", "\"%IDRIS2_CLASSPATH%\"", mainClass, "%*")
       .filter(Assembler::isNotNullOrEmpty)
       .collect(joining(" "));
@@ -337,7 +314,7 @@ public final class Assembler {
     var clearCdsOpts = "CDS_OPTS=\"\"";
     var setCdsOpts = "[ -n \"$IDRIS2_JVM_CLASSPATH\" ] || CDS_OPTS=\"-Xlog:cds*=off -XX:+AutoCreateSharedArchive"
       + " -XX:SharedArchiveFile=$APP_DIR/" + fileName + ".jsa\"";
-    var javaCommand = Stream.of("java", "-XX:+UseParallelGC", "$CDS_OPTS", "$JAVA_OPTS", javaOpts,
+    var javaCommand = Stream.of("java", "-XX:+UseParallelGC", NATIVE_ACCESS_OPTION, "$CDS_OPTS", "$JAVA_OPTS", javaOpts,
         "-cp", classpath, mainClass, "\"$@\"")
       .filter(Assembler::isNotNullOrEmpty)
       .collect(joining(" "));
@@ -845,8 +822,8 @@ public final class Assembler {
       for (int i = 0; i < tconInterfaces.size(); i++) {
         interfaces[i + 1] = tconInterfaces.get(i);
       }
-      newClassWriter.visit(JAVA_VERSION, ACC_PUBLIC + ACC_SUPER, newClassName, null, "java/lang/Object",
-        interfaces);
+      newClassWriter.visit(JAVA_VERSION, ACC_PUBLIC + ACC_SUPER, newClassName, null,
+        constructorSuperClass(isStringConstructor), interfaces);
 
       newClassWriter.visitSource(format("IdrisGenerated$%s.idr", newClassName.replaceAll("/", "\\$")), null);
 
@@ -861,8 +838,7 @@ public final class Assembler {
           .collect(joining()));
       newMethodVisitor = newClassWriter.visitMethod(ACC_PUBLIC, "<init>", constructorDescriptor, null, null);
       newMethodVisitor.visitCode();
-      newMethodVisitor.visitVarInsn(ALOAD, 0);
-      newMethodVisitor.visitMethodInsn(INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+      visitConstructorSuperCall(newMethodVisitor, isStringConstructor, constructorId);
       for (int index = 0; index < constructorParameterCount; index++) {
         newMethodVisitor.visitVarInsn(ALOAD, 0);
         newMethodVisitor.visitVarInsn(ALOAD, index + 1);
@@ -961,8 +937,30 @@ public final class Assembler {
     return isStringConstructor ? className : Integer.toString(constructorId);
   }
 
-  // The constructor id is a per-class constant: bake it into the getter
-  // instead of storing it as a field in every instance.
+  // Whether data constructors keep their id in the field of `IdrisConstructor`
+  // for pattern matching to read. Type constructors are identified by name and
+  // have no such id.
+  private static boolean hasConstructorIdField(boolean isStringConstructor) {
+    return !isStringConstructor && JAVA_VERSION >= CONSTRUCTOR_ID_FIELD_CLASS_VERSION;
+  }
+
+  private static String constructorSuperClass(boolean isStringConstructor) {
+    return hasConstructorIdField(isStringConstructor) ? IDRIS_CONSTRUCTOR_CLASS : "java/lang/Object";
+  }
+
+  private static void visitConstructorSuperCall(MethodVisitor constructor, boolean isStringConstructor,
+                                                int constructorId) {
+    var hasIdField = hasConstructorIdField(isStringConstructor);
+    constructor.visitVarInsn(ALOAD, 0);
+    if (hasIdField) {
+      constructor.visitLdcInsn(constructorId);
+    }
+    constructor.visitMethodInsn(INVOKESPECIAL, constructorSuperClass(isStringConstructor), "<init>",
+      hasIdField ? "(I)V" : "()V", false);
+  }
+
+  // The constructor id is a per-class constant, so the getter returns it
+  // without reading a field.
   private static void visitConstructorIdGetter(ClassWriter classWriter, String className,
                                                boolean isStringConstructor, int constructorId) {
     var getterName = isStringConstructor ? "getStringConstructorId" : "getConstructorId";
@@ -1027,8 +1025,8 @@ public final class Assembler {
     for (int i = 0; i < tconInterfaces.size(); i++) {
       interfaces[i + 1] = tconInterfaces.get(i);
     }
-    constructorClassWriter.visit(JAVA_VERSION, ACC_PUBLIC + ACC_SUPER, newClassName, null, "java/lang/Object",
-      interfaces);
+    constructorClassWriter.visit(JAVA_VERSION, ACC_PUBLIC + ACC_SUPER, newClassName, null,
+      constructorSuperClass(isStringConstructor), interfaces);
     constructorClassWriter.visitSource(format("IdrisGenerated$%s.idr", newClassName.replaceAll("/", "\\$")), null);
 
     for (int i = 0; i < fieldDescriptors.size(); i++) {
@@ -1044,9 +1042,7 @@ public final class Assembler {
 
     var ctor = constructorClassWriter.visitMethod(ACC_PUBLIC, "<init>", ctorSig.toString(), null, null);
     ctor.visitCode();
-    // super()
-    ctor.visitVarInsn(ALOAD, 0);
-    ctor.visitMethodInsn(INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    visitConstructorSuperCall(ctor, isStringConstructor, constructorId);
     // assign each property — local index widens by 2 for long/double
     int localIdx = 1;
     for (int i = 0; i < fieldDescriptors.size(); i++) {

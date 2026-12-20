@@ -2,29 +2,36 @@
 # One-time setup of a Chez Scheme reference compiler for cross-backend
 # comparisons (see README.md, "Comparing against the Chez backend").
 #
-# Creates a git worktree of the CURRENT commit, bootstraps it with the chez
-# codegen, and installs the libraries the compiler depends on into the
-# worktree's bootstrap prefix. The result is a self-hosted chez-backend
-# idris2 built from the same sources as your JVM-backend build, so
-# `typecheck-compare.sh` measures backend differences, not source drift.
+# Builds a self-hosted Chez idris2 from plain UPSTREAM sources in a git
+# worktree, with its own libraries. `typecheck-compare.sh` then has both
+# compilers typecheck that same upstream source.
 #
-# Usage: setup-chez.sh [dest-dir]
-#   dest-dir defaults to <repo>/../idris-jvm-chez-ref
+# Usage: setup-chez.sh [-r ref] [dest-dir]
+#   -r ref    upstream commit to build; default: the newest upstream commit
+#             merged into HEAD, so that both compilers share a frontend
+#   dest-dir  defaults to <repo>/../idris-jvm-chez-ref
 #
-# Requires: chezscheme (`brew install chezscheme` — the `chez` executable).
+# Requires: chezscheme (`brew install chezscheme` — the `chez` executable) and
+# an `upstream` remote pointing at idris-lang/Idris2.
 #
-# Notes on why this script exists (rather than plain `make bootstrap`):
-# - This fork's libraries contain jvm-only `%foreign` specifiers. Those are
-#   validated at CODE GENERATION time only, so the chez compiler can
-#   TYPECHECK all of them — but `make bootstrap` builds libs with
-#   IDRIS2_INC_CGS=chez (incremental codegen), which fails on them. The
-#   bootstrap is therefore allowed to fail after producing the compiler
-#   binary, and the libraries are then typecheck-built and installed with
-#   IDRIS2_INC_CGS unset.
+# Why not build this fork with Chez: its compiler sources have jvm-only
+# `%foreign` specifiers, which fail at code generation. `make bootstrap` then
+# leaves the checked-in bootstrap image (an old release) in build/exec, which
+# runs fine and silently measures the wrong frontend.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+REF=""
+while getopts "r:h" opt; do
+  case "$opt" in
+    r) REF="$OPTARG" ;;
+    h) sed -n '2,23p' "$0"; exit 0 ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
 DEST="${1:-$REPO_ROOT/../idris-jvm-chez-ref}"
 SCHEME_EXE="${SCHEME:-chez}"
 
@@ -33,77 +40,51 @@ if ! command -v "$SCHEME_EXE" >/dev/null; then
   exit 1
 fi
 
-SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+if [ -z "$REF" ]; then
+  REF="$(git -C "$REPO_ROOT" merge-base HEAD upstream/main)" || {
+    echo "error: no upstream/main; git remote add upstream https://github.com/idris-lang/Idris2 && git fetch upstream" >&2
+    exit 1
+  }
+fi
+SHA="$(git -C "$REPO_ROOT" rev-parse --verify "$REF^{commit}")" || exit 1
+
+# the self-hosted compiler, as opposed to the bootstrap image
+is_self_hosted() { [ -f "$DEST/build/exec/idris2_app/idris2.so" ] && "$DEST/build/exec/idris2" --version >/dev/null 2>&1; }
+
 if [ -d "$DEST" ]; then
-  HAVE="$(git -C "$DEST" rev-parse HEAD 2>/dev/null || echo none)"
-  if [ "$HAVE" = "$SHA" ] && "$DEST/build/exec/idris2" --version >/dev/null 2>&1 \
-     && ls "$DEST"/bootstrap-build/idris2-*/prelude-* >/dev/null 2>&1; then
+  if [ "$(git -C "$DEST" rev-parse HEAD 2>/dev/null)" = "$SHA" ] && is_self_hosted && [ -d "$DEST/ref-prefix" ]; then
     echo "Chez reference at $DEST is already at $SHA with a working compiler."
-    echo "To rebuild from scratch: rm -rf '$DEST' && git -C '$REPO_ROOT' worktree prune, then re-run."
     exit 0
   fi
-  echo "Updating existing worktree at $DEST ($HAVE -> $SHA)"
+  echo "Updating existing worktree at $DEST to $SHA"
   git -C "$DEST" checkout --detach "$SHA" || exit 1
 else
   echo "Creating worktree at $DEST @ $SHA"
   git -C "$REPO_ROOT" worktree add --detach "$DEST" "$SHA" || exit 1
 fi
 
-cd "$DEST"
+cd "$DEST" || exit 1
+unset IDRIS2_PREFIX IDRIS2_PATH IDRIS2_INC_CGS IDRIS2_CG PREFIX
+rm -rf build libs/*/build bootstrap-build ref-prefix
 
-# The chez-compiled binary dlopens libidris2_support at startup; this fork's
-# top-level `make support` is a no-op for the C library, so build it directly
-# BEFORE bootstrapping (the bootstrap runs the freshly built compiler).
-echo "== Building C support library"
-make -C support/c > support-c.log 2>&1 || { echo "error: support/c build failed — see $DEST/support-c.log" >&2; exit 1; }
-SUPPORT_LIB="$(find support/c -name 'libidris2_support.dylib' -o -name 'libidris2_support.so' | head -1)"
-[ -n "$SUPPORT_LIB" ] || { echo "error: no shared support library under support/c" >&2; exit 1; }
-
-copy_support() {
-  for app in build/exec/*_app bootstrap-build/idris2-*/idris2_app; do
-    [ -d "$app" ] && [ ! -e "$app/$(basename "$SUPPORT_LIB")" ] && cp "$SUPPORT_LIB" "$app/"
-  done
-  return 0
-}
-
-echo "== Bootstrapping with chez (this takes a while; library-build failures at"
-echo "   the end are EXPECTED and handled below)"
-make bootstrap SCHEME="$SCHEME_EXE" > bootstrap.log 2>&1 || true
-copy_support
-
-if [ ! -x build/exec/idris2 ]; then
-  echo "error: bootstrap did not produce build/exec/idris2 — see $DEST/bootstrap.log" >&2
+echo "== Bootstrapping with chez (log: $DEST/bootstrap.log)"
+make bootstrap SCHEME="$SCHEME_EXE" > bootstrap.log 2>&1 || {
+  echo "error: bootstrap failed — see $DEST/bootstrap.log" >&2
   tail -20 bootstrap.log >&2
   exit 1
-fi
+}
+is_self_hosted || { echo "error: no self-hosted compiler in $DEST/build/exec" >&2; exit 1; }
 
-# If the bootstrap's own library phase died before the support library was in
-# place, a second pass picks up where it left off, now able to run the binary.
-if ! ./build/exec/idris2 --version >/dev/null 2>&1; then
-  echo "== Support library was missing during bootstrap; retrying bootstrap"
-  make bootstrap SCHEME="$SCHEME_EXE" >> bootstrap.log 2>&1 || true
-  copy_support
-fi
-
-echo "== Verifying the chez compiler runs"
-./build/exec/idris2 --version || { echo "error: chez idris2 does not run — see $DEST/bootstrap.log" >&2; exit 1; }
-
-echo "== Typecheck-building and installing libraries (IDRIS2_INC_CGS unset:"
-echo "   jvm-only %foreign specifiers pass typechecking, fail only codegen)"
-unset IDRIS2_INC_CGS IDRIS2_PATH
-export IDRIS2_PREFIX="$DEST/bootstrap-build"
+NAME_VERSION="idris2-$("$DEST/build/exec/idris2" --version | sed 's/.*version \([0-9.]*\).*/\1/')"
 for lib in prelude base linear network contrib test; do
-  echo "   $lib"
-  ( cd "libs/$lib" && "$DEST/build/exec/idris2" --install "$lib.ipkg" ) > "install-$lib.log" 2>&1 || {
-    echo "error: installing $lib failed — see $DEST/install-$lib.log" >&2
-    tail -10 "install-$lib.log" >&2
-    exit 1
-  }
+  dir="ref-prefix/$NAME_VERSION/$lib-${NAME_VERSION#idris2-}"
+  mkdir -p "$dir"
+  cp -R "libs/$lib/build/ttc/." "$dir/" || exit 1
 done
 
 echo "== Done. Chez reference compiler:"
 echo "   binary : $DEST/build/exec/idris2"
-echo "   prefix : $DEST/bootstrap-build   (pass as IDRIS2_PREFIX when running it)"
+echo "   prefix : $DEST/ref-prefix   (pass as IDRIS2_PREFIX when running it)"
 echo "   commit : $SHA"
 echo
 echo "Next: ./profiling/typecheck-compare.sh   (it finds this directory by default)"

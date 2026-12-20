@@ -1,0 +1,49 @@
+. ../../testutils.sh
+
+unset IDRIS2_BUILD_JOBS
+
+# build <name> <package> <options>: keeps the output and the TTC files as <name>
+build() {
+    name=$1; package=$2; shift 2
+    rm -rf build
+    idris2 "$@" --build "$package.ipkg" > "build-$name.log" 2>&1
+    rm -rf "ttc-$name"
+    mv build/ttc "ttc-$name"
+}
+
+same() {
+    if diff -r "ttc-$1" "ttc-$2" && diff "build-$1.log" "build-$2.log"; then
+        echo "$2: same as $1"
+    else
+        echo "$2: DIFFERENT from $1"
+    fi
+}
+
+# The output is meant to be the same, so the log tells whether workers were used
+workers() {
+    rm -rf build
+    idris2 "$@" --log import:10 --build parallel.ipkg | grep -o "Typechecking with .*" | sort -u
+}
+
+build serial parallel
+cat build-serial.log
+build parallel parallel --jobs 4
+same serial parallel
+idris2 --jobs 4 --build parallel.ipkg
+./build/exec/parallel${IDRIS_EXEC_EXT}
+
+# Two modules fail: only the first in the build order is reported
+build broken-serial broken
+cat build-broken-serial.log
+build broken-parallel broken -j 4
+same broken-serial broken-parallel
+
+echo "default:"; workers
+echo "option:"; workers --jobs 4
+echo "environment:"; IDRIS2_BUILD_JOBS=3 workers
+echo "option before environment:"; IDRIS2_BUILD_JOBS=3 workers -j 2
+echo "zero:"; workers --jobs 0
+echo "option after the command:"
+rm -rf build; idris2 --build parallel.ipkg --log import:10 --jobs 4 | grep -o "Typechecking with .*" | sort -u
+
+rm -rf build ttc-* build-*.log

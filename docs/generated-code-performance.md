@@ -239,6 +239,11 @@ referenced).
 
 ## Self-hosting: JVM backend vs Chez backend (2026-08-19)
 
+> **Correction (December 2026):** the Chez compiler used for every Chez number
+> in this document was the checked-in bootstrap image, an older release with a
+> different frontend, not a build of this fork. The ratios below are not valid.
+> See `profiling/README.md` for the corrected comparison.
+
 Both backends self-hosted at the same commit (`f4d4c31b`) typechecking
 the same workload: `idris2 --typecheck idris2.ipkg` on a pristine copy
 of the full compiler source (304 modules, including the JVM backend

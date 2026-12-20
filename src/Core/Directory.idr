@@ -1,10 +1,7 @@
 module Core.Directory
 
 import Core.Binary
-import Core.Context
 import Core.Context.Log
-import Core.Core
-import Core.FC
 import Core.Options
 
 import Idris.Version
@@ -14,9 +11,8 @@ import Parser.Unlit
 import Libraries.Data.Version
 import Libraries.Utils.Path
 
-import Data.List
 import Data.SnocList
-import Data.Maybe
+import Data.String
 
 import System.Directory
 
@@ -192,19 +188,44 @@ findLibraryFile fname
       libDirs : List String -> List String
       libDirs = map (\x => x </> "lib")
 
+-- Directories to look for checked modules in: the build directory, then the
+-- extra_dirs
+ttcSearchDirectories : {auto c : Ref Ctxt Defs} -> Core (List String)
+ttcSearchDirectories = [| ttcBuildDirectory :: extraSearchDirectories |]
+
+||| What to put before the relative path of a TTC file, for each directory to
+||| look in. Functions on paths parse their arguments, which adds up over every
+||| import of every module, so this does it once per directory.
+export
+ttcSearchPrefixes : {auto c : Ref Ctxt Defs} -> Core (List String)
+ttcSearchPrefixes = map (map (prefixOf . cleanPath)) ttcSearchDirectories
+  where
+    sep : String
+    sep = singleton dirSeparator
+
+    prefixOf : String -> String
+    prefixOf "" = ""
+    prefixOf dir = if sep `isSuffixOf` dir then dir else dir ++ sep
+
+-- Given a namespace, return the full path to the checked module, looking in
+-- the directories with the given prefixes (see `ttcSearchPrefixes`) in order
+export
+nsToPathIn : {auto c : Ref Ctxt Defs} ->
+             (prefixes : List String) ->
+             FC -> ModuleIdent -> Core (Either Error String)
+nsToPathIn prefixes loc ns
+    = do let fname = joinBy (singleton dirSeparator)
+                            (reverse (unsafeUnfoldModuleIdent ns)) ++ ".ttc"
+         Just f <- firstAvailable (map (++ fname) prefixes)
+            | Nothing => pure (Left (ModuleNotFound loc ns))
+         pure (Right f)
+
 -- Given a namespace, return the full path to the checked module,
 -- looking first in the build directory then in the extra_dirs
 export
 nsToPath : {auto c : Ref Ctxt Defs} ->
            FC -> ModuleIdent -> Core (Either Error String)
-nsToPath loc ns
-    = do bdir <- ttcBuildDirectory
-         ttcs <- extraSearchDirectories
-         let fnameBase = ModuleIdent.toPath ns
-         let fs = map (\p => cleanPath $ p </> fnameBase <.> "ttc") (bdir :: ttcs)
-         Just f <- firstAvailable fs
-            | Nothing => pure (Left (ModuleNotFound loc ns))
-         pure (Right f)
+nsToPath loc ns = nsToPathIn !ttcSearchPrefixes loc ns
 
 -- Given a namespace, return the path to the source module relative
 -- to the working directory, if the module exists.

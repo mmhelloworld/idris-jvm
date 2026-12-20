@@ -1,0 +1,29 @@
+1/1: Building Issue2341 (Issue2341.idr)
+Main> 0 Main.smallStep
+Arguments [{arg:1}, {arg:2}]
+Compile time tree: case {arg:2} of
+  True {fi:1} {e:1} => ?smallStep_rhs_0 [locals in scope: {fi:1}, {arg:1}]
+  False {fi:2} {e:2} => ?smallStep_rhs_1 [locals in scope: {fi:2}, {arg:1}]
+  If {ty:1} {fi:3} {e:3} {p:1} {t:1} {e:4} => ?smallStep_rhs_2 [locals in scope: {arg:1}, {e:4}, {t:1}, {p:1}, {fi:3}]
+  Var {fi:4} {e:5} {ty:2} {k:1} => ?smallStep_rhs_3 [locals in scope: {arg:1}, {k:1}, {fi:4}]
+  Abs {fi:5} {e:6} {e:7} {var:1} {ty1:1} {t:2} => ?smallStep_rhs_4 [locals in scope: {e:7}, {ty1:1}, {t:2}, {var:1}, {fi:5}, {arg:1}]
+  App {fi:6} {e:8} {e:9} {ty:3} {t1:1} {t2:1} => ?smallStep_rhs_5 [locals in scope: {arg:1}, {e:9}, {t2:1}, {t1:1}, {fi:6}]
+  Unit {fi:7} {e:10} => ?smallStep_rhs_6 [locals in scope: {fi:7}, {arg:1}]
+  Seq {ty:4} {fi:8} {e:11} {t1:2} {t2:2} => ?smallStep_rhs_7 [locals in scope: {arg:1}, {t2:2}, {t1:2}, {fi:8}]
+  Let {fi:9} {e:12} {e:13} {ty:5} {n:1} {t:3} {b:1} => ?smallStep_rhs_8 [locals in scope: {arg:1}, {e:13}, {b:1}, {t:3}, {n:1}, {fi:9}]
+  Tuple {fi:10} {e:14} {n:2} {tys:1} {x:1} => ?smallStep_rhs_9 [locals in scope: {n:2}, {tys:1}, {x:1}, {fi:10}, {arg:1}]
+  Proj {fi:11} {e:15} {n:3} {i:1} {e:16} {t:4} => ?smallStep_rhs_10 [locals in scope: {n:3}, {e:16}, {t:4}, {i:1}, {fi:11}, {arg:1}]
+  Variant {fi:12} {e:17} {tag:1} {v:1} {f:1} {x:2} => ?smallStep_rhs_11 [locals in scope: {v:1}, {tag:1}, {f:1}, {x:2}, {fi:12}, {arg:1}]
+  Case {fi:13} {e:18} {ty:6} {v:2} {s:1} {x:3} => ?smallStep_rhs_12 [locals in scope: {arg:1}, {v:2}, {x:3}, {s:1}, {fi:13}]
+  Fix {ty:7} {fi:14} {e:19} {x:4} => ?smallStep_rhs_13 [locals in scope: {arg:1}, {x:4}, {fi:14}]
+  Nil {fi:15} {e:20} {x:5} => ?smallStep_rhs_14 [locals in scope: {x:5}, {fi:15}, {arg:1}]
+  Cons {fi:16} {e:21} {x:6} {y:1} {z:1} => ?smallStep_rhs_15 [locals in scope: {x:6}, {z:1}, {y:1}, {fi:16}, {arg:1}]
+  IsNil {fi:17} {e:22} {x:7} {y:2} => ?smallStep_rhs_16 [locals in scope: {x:7}, {y:2}, {fi:17}, {arg:1}]
+  Head {fi:18} {e:23} {ty:8} {y:3} => ?smallStep_rhs_17 [locals in scope: {arg:1}, {y:3}, {fi:18}]
+  Tail {fi:19} {e:24} {x:8} {y:4} => ?smallStep_rhs_18 [locals in scope: {x:8}, {y:4}, {fi:19}, {arg:1}]
+  LitNat {fi:20} {e:25} {literal:1} => ?smallStep_rhs_19 [locals in scope: {literal:1}, {fi:20}, {arg:1}]
+Inferrable args: [0, 1]
+Refers to: Main.smallStep_rhs_9, Main.smallStep_rhs_8, Main.smallStep_rhs_7, Main.smallStep_rhs_6, Main.smallStep_rhs_5, Main.smallStep_rhs_4, Main.smallStep_rhs_3, Main.smallStep_rhs_2, Main.smallStep_rhs_19, Main.smallStep_rhs_18, Main.smallStep_rhs_17, Main.smallStep_rhs_16, Main.smallStep_rhs_15, Main.smallStep_rhs_14, Main.smallStep_rhs_13, Main.smallStep_rhs_12, Main.smallStep_rhs_11, Main.smallStep_rhs_10, Main.smallStep_rhs_1, Main.smallStep_rhs_0
+Flags: covering
+Main> 
+Bye for now!

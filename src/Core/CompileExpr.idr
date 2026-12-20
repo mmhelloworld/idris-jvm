@@ -2,17 +2,14 @@
 -- Type erased, explicit case trees
 module Core.CompileExpr
 
-import Core.FC
-import Core.Name
 import Core.TT
 
 import Data.List
-import Data.SnocList
+import Data.String
 import Data.Vect
 
 import Libraries.Data.List.SizeOf
 import Libraries.Data.SnocList.SizeOf
-import Libraries.Data.SnocList.Extra
 
 %default covering
 
@@ -401,8 +398,8 @@ Show CFType where
   show CFWorld = "%World"
   show (CFFun s t) = show s ++ " -> " ++ show t
   show (CFIORes t) = "IORes " ++ show t
-  show (CFStruct n args) = "struct " ++ show n ++ " " ++ showSep " " (map show args)
-  show (CFUser n args) = show n ++ " " ++ showSep " " (map show args)
+  show (CFStruct n args) = "struct " ++ show n ++ " " ++ joinBy " " (map show args)
+  show (CFUser n args) = show n ++ " " ++ joinBy " " (map show args)
 
 export
 covering

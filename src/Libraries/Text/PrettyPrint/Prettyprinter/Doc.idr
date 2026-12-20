@@ -3,7 +3,6 @@ module Libraries.Text.PrettyPrint.Prettyprinter.Doc
 import Data.List
 import public Data.List1
 import Data.Maybe
-import Data.SnocList
 import Data.String
 import public Libraries.Data.Span
 import Libraries.Data.String.Extra
@@ -138,6 +137,8 @@ export infixr 6 <++>
 ||| Concatenates two documents with a space in between.
 export
 (<++>) : Doc ann -> Doc ann -> Doc ann
+Empty <++> y = y
+x <++> Empty = x
 x <++> y = x <+> Chara ' ' <+> y
 
 ||| The empty document behaves like `pretty ""`, so it has a height of 1.
@@ -630,7 +631,7 @@ removeTrailingWhitespace = fromMaybe internalError . go (RecordedWithespace [] 0
 
 public export
 FittingPredicate : Type -> Type
-FittingPredicate ann = Int -> Int -> Maybe Int -> SimpleDocStream ann -> Bool
+FittingPredicate ann = Int -> Int -> Lazy (Maybe Int) -> SimpleDocStream ann -> Bool
 
 data LayoutPipeline ann = Nil | Cons Int (Doc ann) (LayoutPipeline ann) | UndoAnn (LayoutPipeline ann)
 
@@ -691,7 +692,7 @@ layoutWadlerLeijen fits pageWidth_ doc = best 0 0 (Cons 0 doc Nil)
     best nl cc (Cons i (Cat x y) ds) = assert_total $ best nl cc (Cons i x (Cons i y ds))
     best nl cc c@(Cons i (Nest j x) ds) = best nl cc $ assert_smaller c (Cons (i + j) x ds)
     best nl cc c@(Cons i (Union x y) ds) = let x' = best nl cc $ assert_smaller c (Cons i x ds)
-                                               y' = delay $ best nl cc $ assert_smaller c (Cons i y ds) in
+                                               y' : Lazy (SimpleDocStream ann) = delay $ best nl cc $ assert_smaller c (Cons i y ds) in
                                                selectNicer nl cc x' y'
     best nl cc c@(Cons i (Column f) ds) = best nl cc $ assert_smaller c (Cons i (f cc) ds)
     best nl cc c@(Cons i (WithPageWidth f) ds) = best nl cc $ assert_smaller c (Cons i (f pageWidth_) ds)
@@ -727,7 +728,7 @@ layoutSmart : LayoutOptions -> Doc ann -> SimpleDocStream ann
 layoutSmart (MkLayoutOptions pageWidth_@(AvailablePerLine lineLength ribbonFraction)) =
     layoutWadlerLeijen fits pageWidth_
   where
-    fits : Int -> Int -> Maybe Int -> SimpleDocStream ann -> Bool
+    fits : Int -> Int -> Lazy (Maybe Int) -> SimpleDocStream ann -> Bool
     fits lineIndent currentColumn initialIndentY sdoc = go availableWidth sdoc
       where
         availableWidth : Int

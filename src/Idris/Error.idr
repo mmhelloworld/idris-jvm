@@ -1,9 +1,6 @@
 module Idris.Error
 
-import Core.Core
-import Core.Context
 import Core.Env
-import Core.Options
 
 import Idris.Doc.String
 import Idris.REPL.Opts
@@ -11,16 +8,12 @@ import Idris.Resugar
 import Idris.Syntax
 import Idris.Pretty
 
-import Parser.Source
-
 import Data.List
 import Data.Either
 import Data.List1
 import Data.String
 
 import Libraries.Data.List.Extra
-import Libraries.Data.List1 as Lib
-import Libraries.Data.String.Extra
 import Libraries.Text.PrettyPrint.Prettyprinter.Util
 
 import System.File
@@ -403,6 +396,8 @@ perrorRaw (NotCovering fc n (NonCoveringCall ns))
 perrorRaw (NotTotal fc n r)
     = pure $ errorDesc (code (pretty0 !(prettyName n)) <++> reflow "is not total," <++> pretty0 r)
         <+> line <+> !(ploc fc)
+perrorRaw ImpossibleCase
+    = pure $ errorDesc (reflow "<ImpossibleCase: this should never be displayed>")
 perrorRaw (LinearUsed fc count n)
     = pure $ errorDesc (reflow "There are" <++> byShow count <++> reflow "uses of linear name"
         <++> code (pretty0 (sugarName n)) <+> dot)
@@ -458,7 +453,7 @@ perrorRaw (AmbiguousSearch fc env tgt ts)
                   ]
 perrorRaw (AmbiguityTooDeep fc n ns)
     = pure $ errorDesc (reflow "Maximum ambiguity depth exceeded in" <++> code (pretty0 !(getFullName n))
-        <+> colon) <+> line <+> concatWith (surround " --> ") (pretty0 <$> !(traverse getFullName ns))
+        <+> colon) <+> line <+> concatWith (surround " --> ") (pretty0 <$> !(toFullNames ns))
         <++> line <+> !(ploc fc)
         <+> line <+> reflow "Suggestion: the default ambiguity depth limit is 3, the" <++> code "%ambiguity_depth"
         <++> reflow "pragma can be used to extend this limit, but beware compilation times can be severely impacted."
@@ -524,10 +519,17 @@ perrorRaw (CantSolveGoal fc gam env g reason)
          put Ctxt defs
          case reason of
               Nothing => pure res
-              Just r => do rdesc <- perrorRaw r
+              Just r => do rdesc <- perrorRaw !(withSimilarNames r)
                            pure (res <+> line <+>
                                  (reflow "Possible cause:" <++> rdesc))
   where
+    -- The search for implementations doesn't look for similar names when it
+    -- finds an undefined one, since it mostly recovers from that. Here the
+    -- error is shown, so look for them now.
+    withSimilarNames : Error -> Core Error
+    withSimilarNames (UndefinedName nameFC n) = catch (undefinedName nameFC n) pure
+    withSimilarNames err = pure err
+
     -- For display, we don't want to see the full top level type; just the
     -- return type
     dropEnv : {vars : _} ->
@@ -788,7 +790,7 @@ perrorRaw (InRHS fc n err)
 
 perrorRaw (MaybeMisspelling err ns) = pure $ !(perrorRaw err) <+> case ns of
   (n ::: []) => reflow "Did you mean:" <++> code (pretty0 n) <+> "?"
-  _ => let (xs, x) = Lib.unsnoc ns in
+  _ => let (xs, x) = unsnoc ns in
        reflow "Did you mean any of:"
        <++> concatWith (surround (comma <+> space)) (map (code . pretty0) xs)
        <+> comma <++> "or" <++> code (pretty0 x) <+> "?"

@@ -4,18 +4,14 @@ import Core.Binary.Prims
 import Core.Case.CaseTree
 import Core.CompileExpr
 import Core.Context
-import Core.Core
 import Core.Env
-import Core.FC
-import Core.Name
 import Core.Options
-import Core.TT
 
+import Data.IOArray
 import Data.List1
 import Data.Vect
 import Libraries.Data.NameMap
 import Libraries.Data.NatSet
-import Libraries.Data.IOArray
 import Libraries.Data.SparseMatrix
 import Libraries.Data.WithDefault
 
@@ -176,7 +172,7 @@ export
     = case !getTag of
            0 => pure []
            _ => corrupt "Record"
-  fromBuf {fs = (str :-: v :: xs)} {ev = ba :: bs}
+  fromBuf {fs = ((str :-: v) :: xs)} {ev = ba :: bs}
     = case !getTag of
            1 => do val <- fromBuf @{ba}
                    tail <- the (Core (Record xs)) fromBuf
@@ -1211,6 +1207,6 @@ Core.Context.decode gam idx update (Coded ns bin)
          let a = getContent gam
          arr <- get Arr
          def' <- resolved gam (restoreNS ns def)
-         when update $ coreLift $ writeArray arr idx (Decoded def')
+         when update $ coreLift_ $ writeArray arr idx (Decoded def')
          pure def'
 Core.Context.decode gam idx update (Decoded def) = pure def

@@ -3,12 +3,12 @@ Main> Main.addord
 Arguments [{arg:1}, {arg:2}]
 Compile time tree: case {arg:1} of
   O => {arg:2}
-  S {e:1} => S (addord {e:1} {arg:2})
-  Lim {e:2} => addord_lim {e:2} {arg:2}
+  S {x:1} => S (addord {x:1} {arg:2})
+  Lim {f:1} => addord_lim {f:1} {arg:2}
 Compiled: \ {arg:1}, {arg:2} => case {arg:1} of
   { Main.O {tag = 0} => {arg:2}
-  ; Main.S {tag = 1} {e:1} => Main.S {tag = 1} (Main.addord {e:1} {arg:2})
-  ; Main.Lim {tag = 2} {e:2} => Main.addord_lim {e:2} {arg:2}
+  ; Main.S {tag = 1} {x:1} => Main.S {tag = 1} (Main.addord {x:1} {arg:2})
+  ; Main.Lim {tag = 2} {f:1} => Main.addord_lim {f:1} {arg:2}
   }
 Refers to: Main.addord_lim, Main.addord, Main.S
 Refers to (runtime): Main.addord_lim, Main.addord, Main.S, Main.O, Main.Lim

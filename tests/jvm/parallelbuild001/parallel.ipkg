@@ -1,0 +1,4 @@
+package parallel
+sourcedir = "src"
+main = Main
+executable = parallel

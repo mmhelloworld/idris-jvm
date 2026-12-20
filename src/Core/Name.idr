@@ -2,8 +2,7 @@ module Core.Name
 
 import Data.Maybe
 import Data.String
-import Decidable.Equality
-import Libraries.Data.String.Extra
+import Libraries.Decidable.Equality as L
 import Libraries.Text.PrettyPrint.Prettyprinter
 import Libraries.Text.PrettyPrint.Prettyprinter.Util
 import Libraries.Utils.String
@@ -316,18 +315,27 @@ Eq UserName where
   (==) Underscore Underscore = True
   (==) _ _ = False
 
+-- `==` and `compare` on names are among the most called functions in the
+-- compiler. The recursive calls below are deliberately not tail calls: these
+-- functions are big enough for backends to split them, which would turn self
+-- tail calls into mutual recursion, and that is much slower than a plain call
+-- on backends without general tail calls. Names are never nested deeply.
+nameEqual : Name -> Name -> Bool
+nameEqual (NS ns n) (NS ns' n') = nameEqual n n' && ns == ns'
+nameEqual (UN x) (UN y) = x == y
+nameEqual (MN x y) (MN x' y') = y == y' && x == x'
+nameEqual (PV x y) (PV x' y') = y == y' && (if nameEqual x x' then True else False)
+nameEqual (DN _ n) (DN _ n') = if nameEqual n n' then True else False
+nameEqual (Nested (x, y) n) (Nested (x', y') n')
+    = y == y' && x == x' && (if nameEqual n n' then True else False)
+nameEqual (CaseBlock x y) (CaseBlock x' y') = y == y' && x == x'
+nameEqual (WithBlock x y) (WithBlock x' y') = y == y' && x == x'
+nameEqual (Resolved x) (Resolved x') = x == x'
+nameEqual _ _ = False
+
 export
 Eq Name where
-    (==) (NS ns n) (NS ns' n') = n == n' && ns == ns'
-    (==) (UN x) (UN y) = x == y
-    (==) (MN x y) (MN x' y') = y == y' && x == x'
-    (==) (PV x y) (PV x' y') = x == x' && y == y'
-    (==) (DN _ n) (DN _ n') = n == n'
-    (==) (Nested x y) (Nested x' y') = x == x' && y == y'
-    (==) (CaseBlock x y) (CaseBlock x' y') = y == y' && x == x'
-    (==) (WithBlock x y) (WithBlock x' y') = y == y' && x == x'
-    (==) (Resolved x) (Resolved x') = x == x'
-    (==) _ _ = False
+    (==) = nameEqual
 
 usernameTag : UserName -> Int
 usernameTag (Basic _) = 0
@@ -341,6 +349,10 @@ Ord UserName where
   compare Underscore Underscore = EQ
   compare x y = compare (usernameTag x) (usernameTag y)
 
+  x <= y = case compare x y of
+                GT => False
+                _ => True
+
 nameTag : Name -> Int
 nameTag (NS {}) = 0
 nameTag (UN {}) = 1
@@ -352,111 +364,90 @@ nameTag (CaseBlock {}) = 7
 nameTag (WithBlock {}) = 8
 nameTag (Resolved {}) = 9
 
+-- Compare the parts which are more likely to differ first. See `nameEqual` for
+-- why the recursive calls are not tail calls.
+compareName : Name -> Name -> Ordering
+compareName (NS x y) (NS x' y')
+    = case compareName y y' of
+           EQ => compare x x'
+           -- Because of the terrible way Idris 1 compiles 'case', this
+           -- is actually faster than just having 't => t'...
+           GT => GT
+           LT => LT
+compareName (UN x) (UN y) = compare x y
+compareName (MN x y) (MN x' y')
+    = case compare y y' of
+           EQ => compare x x'
+           GT => GT
+           LT => LT
+compareName (PV x y) (PV x' y')
+    = case compare y y' of
+           EQ => case compareName x x' of
+                      EQ => EQ
+                      GT => GT
+                      LT => LT
+           GT => GT
+           LT => LT
+compareName (DN _ n) (DN _ n')
+    = case compareName n n' of
+           EQ => EQ
+           GT => GT
+           LT => LT
+compareName (Nested (x, i) y) (Nested (x', i') y')
+    = case compareName y y' of
+           EQ => case compare x x' of
+                      EQ => compare i i'
+                      GT => GT
+                      LT => LT
+           GT => GT
+           LT => LT
+compareName (CaseBlock x y) (CaseBlock x' y')
+    = case compare y y' of
+           EQ => compare x x'
+           GT => GT
+           LT => LT
+compareName (WithBlock x y) (WithBlock x' y')
+    = case compare y y' of
+           EQ => compare x x'
+           GT => GT
+           LT => LT
+compareName (Resolved x) (Resolved y) = compare x y
+compareName x y = compare (nameTag x) (nameTag y)
+
 export
 Ord Name where
-    compare (NS x y) (NS x' y')
-        = case compare y y' of -- Compare base name first (more likely to differ)
-               EQ => compare x x'
-               -- Because of the terrible way Idris 1 compiles 'case', this
-               -- is actually faster than just having 't => t'...
-               GT => GT
-               LT => LT
-    compare (UN x) (UN y) = compare x y
-    compare (MN x y) (MN x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (PV x y) (PV x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (DN _ n) (DN _ n') = compare n n'
-    compare (Nested x y) (Nested x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (CaseBlock x y) (CaseBlock x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (WithBlock x y) (WithBlock x' y')
-        = case compare y y' of
-               EQ => compare x x'
-               GT => GT
-               LT => LT
-    compare (Resolved x) (Resolved y) = compare x y
+    compare = compareName
 
-    compare x y = compare (nameTag x) (nameTag y)
+    x <= y = case compareName x y of
+                  GT => False
+                  _ => True
 
 
 export
 userNameEq : (x, y : UserName) -> Maybe (x = y)
-userNameEq (Basic x) (Basic y) with (decEq x y)
-  userNameEq (Basic x) (Basic y) | Yes prf = Just (cong Basic prf)
-  userNameEq (Basic x) (Basic y) | No nprf = Nothing
-userNameEq (Field x) (Field y) with (decEq x y)
-  userNameEq (Field x) (Field y) | Yes prf = Just (cong Field prf)
-  userNameEq (Field x) (Field y) | No nprf = Nothing
+userNameEq (Basic x) (Basic y) = L.maybeCong Basic (L.maybeEq x y)
+userNameEq (Field x) (Field y) = L.maybeCong Field (L.maybeEq x y)
 userNameEq Underscore Underscore = Just Refl
 userNameEq _ _ = Nothing
 
 
 export
 nameEq : (x : Name) -> (y : Name) -> Maybe (x = y)
-nameEq (NS xs x) (NS ys y) with (decEq xs ys)
-  nameEq (NS ys x) (NS ys y) | (Yes Refl) with (nameEq x y)
-    nameEq (NS ys x) (NS ys y) | (Yes Refl) | Nothing = Nothing
-    nameEq (NS ys y) (NS ys y) | (Yes Refl) | (Just Refl) = Just Refl
-  nameEq (NS xs x) (NS ys y) | (No contra) = Nothing
-nameEq (UN x) (UN y) = map (\xy => cong UN xy) (userNameEq x y)
-nameEq (MN x t) (MN x' t') with (decEq x x')
-  nameEq (MN x t) (MN x t') | (Yes Refl) with (decEq t t')
-    nameEq (MN x t) (MN x t) | (Yes Refl) | (Yes Refl) = Just Refl
-    nameEq (MN x t) (MN x t') | (Yes Refl) | (No contra) = Nothing
-  nameEq (MN x t) (MN x' t') | (No contra) = Nothing
-nameEq (PV x t) (PV y t') with (nameEq x y)
-  nameEq (PV y t) (PV y t') | (Just Refl) with (decEq t t')
-    nameEq (PV y t) (PV y t) | (Just Refl) | (Yes Refl) = Just Refl
-    nameEq (PV y t) (PV y t') | (Just Refl) | (No p) = Nothing
-  nameEq (PV x t) (PV y t') | Nothing = Nothing
-nameEq (DN x t) (DN y t') with (decEq x y)
-  nameEq (DN y t) (DN y t') | (Yes Refl) with (nameEq t t')
-    nameEq (DN y t) (DN y t) | (Yes Refl) | (Just Refl) = Just Refl
-    nameEq (DN y t) (DN y t') | (Yes Refl) | Nothing = Nothing
-  nameEq (DN x t) (DN y t') | (No p) = Nothing
-nameEq (Nested x y) (Nested x' y') with (decEq x x')
-  nameEq (Nested x y) (Nested x' y') | (No p) = Nothing
-  nameEq (Nested x y) (Nested x y') | (Yes Refl) with (nameEq y y')
-    nameEq (Nested x y) (Nested x y') | (Yes Refl) | Nothing = Nothing
-    nameEq (Nested x y) (Nested x y) | (Yes Refl) | (Just Refl) = Just Refl
-nameEq (CaseBlock x y) (CaseBlock x' y') with (decEq x x')
-  nameEq (CaseBlock x y) (CaseBlock x' y') | (No p) = Nothing
-  nameEq (CaseBlock x y) (CaseBlock x y') | (Yes Refl) with (decEq y y')
-    nameEq (CaseBlock x y) (CaseBlock x y') | (Yes Refl) | (No p) = Nothing
-    nameEq (CaseBlock x y) (CaseBlock x y) | (Yes Refl) | (Yes Refl) = Just Refl
-nameEq (WithBlock x y) (WithBlock x' y') with (decEq x x')
-  nameEq (WithBlock x y) (WithBlock x' y') | (No p) = Nothing
-  nameEq (WithBlock x y) (WithBlock x y') | (Yes Refl) with (decEq y y')
-    nameEq (WithBlock x y) (WithBlock x y') | (Yes Refl) | (No p) = Nothing
-    nameEq (WithBlock x y) (WithBlock x y) | (Yes Refl) | (Yes Refl) = Just Refl
-nameEq (Resolved x) (Resolved y) with (decEq x y)
-  nameEq (Resolved y) (Resolved y) | (Yes Refl) = Just Refl
-  nameEq (Resolved x) (Resolved y) | (No contra) = Nothing
+nameEq (NS xs x) (NS ys y) = L.maybeCong2 NS (L.maybeEq xs ys) (nameEq x y)
+nameEq (UN x) (UN y) = L.maybeCong UN (userNameEq x y)
+nameEq (MN x t) (MN x' t') = L.maybeCong2 MN (L.maybeEq x x') (L.maybeEq t t')
+nameEq (PV x t) (PV y t') = L.maybeCong2 PV (nameEq x y) (L.maybeEq t t')
+nameEq (DN x t) (DN y t') = L.maybeCong2 DN (L.maybeEq x y) (nameEq t t')
+nameEq (Nested x y) (Nested x' y') = L.maybeCong2 Nested (L.maybeEq x x') (nameEq y y')
+nameEq (CaseBlock x y) (CaseBlock x' y') = L.maybeCong2 CaseBlock (L.maybeEq x x') (L.maybeEq y y')
+nameEq (WithBlock x y) (WithBlock x' y') = L.maybeCong2 WithBlock (L.maybeEq x x') (L.maybeEq y y')
+nameEq (Resolved x) (Resolved y) = L.maybeCong Resolved (L.maybeEq x y)
 nameEq _ _ = Nothing
 
 export
 namesEq : (xs, ys : List Name) -> Maybe (xs = ys)
 namesEq [] [] = Just Refl
-namesEq (x :: xs) (y :: ys)
-    = do p <- nameEq x y
-         ps <- namesEq xs ys
-         rewrite p
-         rewrite ps
-         Just Refl
+namesEq (x :: xs) (y :: ys) = L.maybeCong2 (::) (nameEq x y) (namesEq xs ys)
 namesEq _ _ = Nothing
 
 ||| Generate the next machine name
@@ -467,7 +458,7 @@ next (UN n) = MN (show n) 0
 next (NS ns n) = NS ns (next n)
 next n = MN (show n) 0
 
-||| levenstein distance that needs to be reached in order for a
+||| levenshtein distance that needs to be reached in order for a
 ||| namespace path to closely match another one.
 closeNamespaceDistance : Nat
 closeNamespaceDistance = 3

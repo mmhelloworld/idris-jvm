@@ -37,6 +37,11 @@ rawSize buf = pure (prim__bufferSize buf)
          jvm bufferClass "create"
 prim__newBuffer : Int -> PrimIO Buffer
 
+||| An empty buffer of size 0
+export
+emptyBuffer : HasIO io => io Buffer
+emptyBuffer = primIO $ prim__newBuffer 0
+
 export
 newBuffer : HasIO io => Int -> io (Maybe Buffer)
 newBuffer size
@@ -44,9 +49,6 @@ newBuffer size
             then do buf <- primIO (prim__newBuffer size)
                     pure $ Just buf
                  else pure Nothing
---          if prim__nullAnyPtr buf /= 0
---             then pure Nothing
---             else pure $ Just $ MkBuffer buf size 0
 
 
 ------------------------------------------------------------------------
@@ -178,6 +180,7 @@ getBits64 buf offset
 
 %foreign "scheme:blodwen-buffer-setint8"
          jvm bufferClass "setByte"
+         "RefC:setBufferUInt8"
 prim__setInt8 : Buffer -> (offset : Int) -> (val : Int8) -> PrimIO ()
 
 export %inline
@@ -187,6 +190,7 @@ setInt8 buf offset val
 
 %foreign "scheme:blodwen-buffer-getint8"
          jvm bufferClass "getByte"
+         "RefC:getBufferByte"
 prim__getInt8 : Buffer -> (offset : Int) -> PrimIO Int8
 
 export %inline
@@ -207,6 +211,7 @@ setInt16 buf offset val
 
 %foreign "scheme:blodwen-buffer-getint16"
          jvm bufferClass "getShort"
+         "RefC:getBufferInt16LE"
 prim__getInt16 : Buffer -> (offset : Int) -> PrimIO Int16
 
 export %inline
@@ -239,6 +244,7 @@ getInt32 buf offset
 
 %foreign "scheme:blodwen-buffer-setint64"
          jvm bufferClass "setLong"
+         "RefC:setBufferInt64LE"
 prim__setInt64 : Buffer -> (offset : Int) -> (val : Int64) -> PrimIO ()
 
 export %inline
@@ -248,6 +254,7 @@ setInt64 buf offset val
 
 %foreign "scheme:blodwen-buffer-getint64"
          jvm bufferClass "getLong"
+         "RefC:getBufferInt64LE"
 prim__getInt64 : Buffer -> (offset : Int) -> PrimIO Int64
 
 export %inline

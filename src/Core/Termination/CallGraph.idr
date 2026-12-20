@@ -1,19 +1,14 @@
 module Core.Termination.CallGraph
 
 import Core.Case.CaseTree
-import Core.Context
 import Core.Context.Log
 import Core.Env
 import Core.Normalise
 import Core.Options
 import Core.Value
-import Core.Name.CompatibleVars
 
 import Libraries.Data.List.SizeOf
-
-import Libraries.Data.IntMap
 import Libraries.Data.SparseMatrix
-import Libraries.Data.SnocList.SizeOf
 
 import Data.String
 
@@ -81,13 +76,17 @@ mutual
            Term vars -> -- RHS
            Core (List SCCall)
   findSC {vars} defs env g pats (Bind fc n b sc)
-       = pure $
-            !(findSCbinder b) ++
-            !(findSC defs (b :: env) g (map weaken pats) sc)
+       = [| findSCbinder b ++ findSC defs (b :: env) g (map weaken pats) sc |]
     where
+      findSCPiInfo : PiInfo (Term vars) -> Core (List SCCall)
+      findSCPiInfo (DefImplicit def) = findSC defs env g pats def
+      findSCPiInfo _ = pure []
+
       findSCbinder : Binder (Term vars) -> Core (List SCCall)
-      findSCbinder (Let _ c val ty) = findSC defs env g pats val
-      findSCbinder b = pure [] -- only types, no need to look
+      findSCbinder (Let _ _ val ty) = [| findSC defs env g pats val ++ findSC defs env g pats ty |]
+      findSCbinder (Pi _ _ p ty) = [| findSCPiInfo p ++ findSC defs env g pats ty |]
+      findSCbinder (Lam _ _ p ty) = [| findSCPiInfo p ++ findSC defs env g pats ty |]
+      findSCbinder b = pure [] -- other binders shouldn't appear in the RHS of a definition
   -- If we're Guarded and find a Delay, continue with the argument as InDelay
   findSC defs env Guarded pats (TDelay _ _ _ tm)
       = findSC defs env InDelay pats tm
@@ -202,7 +201,7 @@ mutual
      = if !(sizeCompareTyCon fuel s t) then pure Same
        else if !(sizeCompareCon fuel s t)
           then pure Smaller
-          else knownOr (sizeCompareApp fuel s t) (pure $ if sizeEq s t then Same else Unknown)
+          else sizeCompareApp fuel s t
 
   -- Pairwise product of s's and t's argument spines, walking both App
   -- chains in lockstep rather than materializing argument lists; the
@@ -249,8 +248,16 @@ mutual
           _ => pure True
   sizeCompareConSpine _ _ _ = pure False
 
-  sizeCompareApp fuel (App _ f _) t = sizeCompare fuel f t
-  sizeCompareApp _ _ t = pure Unknown
+  sizeCompareApp fuel f t =
+    let (f,args) = getFnArgs f
+        (t,args') = getFnArgs t
+    in if sizeEq f t then checkArgs args args' else pure Unknown
+    where
+      checkArgs : List (Term vars) -> List (Term vars) -> Core SizeChange
+      checkArgs Nil Nil = pure Same
+      checkArgs (s :: ss) Nil = pure Same
+      checkArgs (s :: ss) (t :: ts) = if sizeEq s t then checkArgs ss ts else pure Unknown
+      checkArgs _ (t :: ts) = pure Unknown
 
   sizeCompareAsserted : {auto defs : Defs} -> Nat -> Maybe (Term vars) -> Term vars -> Core SizeChange
   sizeCompareAsserted fuel (Just s) t
@@ -303,7 +310,7 @@ mutual
                        rhs <- toFullNames rhs
                        pure $ "    " ++ show lhs ++ " => " ++ show rhs
               new <- for pdefs' $ \ (_ ** (_, lhs, rhs)) => do
-                       lhs <- traverse toFullNames lhs
+                       lhs <- toFullNames lhs
                        rhs <- toFullNames rhs
                        pure $ "    " ++ show lhs ++ " => " ++ show rhs
               pure $ unlines $ "Updated" :: old ++ "  to:" :: new
@@ -392,7 +399,7 @@ mutual
                Core (List SCCall)
   findInCase defs g (_ ** (env, pats, tm))
      = do logC "totality" 10 $
-                   do ps <- traverse toFullNames pats
+                   do ps <- toFullNames pats
                       pure ("Looking in case args " ++ show ps)
           logTermNF "totality" 10 "        =" env tm
           rhs <- normaliseOpts tcOnly defs env tm

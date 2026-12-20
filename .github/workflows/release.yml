@@ -14,7 +14,7 @@ on:
 env:
   IDRIS2_TESTS_CG: jvm
   ACTIONS_ALLOW_UNSECURE_COMMANDS: true
-  PREVIOUS_VERSION: 0.8.6
+  PREVIOUS_VERSION: 0.8.7
 
 jobs:
   release:
@@ -61,6 +61,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
 
+      # release:prepare built the new version with the previous release, so that
+      # binary lacks the new version's own code generation improvements. Boot
+      # release:perform from it, so that what we publish is self-hosted.
+      - name: Use new version as the boot compiler
+        env:
+          NEW_VERSION: ${{ github.event.inputs.release-version }}
+        run: |
+          NEW_HOME="$HOME/bin/idris2-$NEW_VERSION"
+          unzip -q "idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$HOME/bin"
+          IDRIS2_PREFIX="$NEW_HOME/env" "$NEW_HOME/exec/idris2" --version
+          echo "$NEW_HOME/exec" >> "$GITHUB_PATH"
+          echo "IDRIS2_PREFIX=$NEW_HOME/env" >> "$GITHUB_ENV"
+          echo "PREFIX=$NEW_HOME/env" >> "$GITHUB_ENV"
+
       - name: Set up JDK
         uses: actions/setup-java@v5
         with:
@@ -80,14 +94,42 @@ jobs:
           MAVEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
+      - name: Keep the published zip
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          cp target/checkout/idris-jvm-compiler/target/idris2-*.zip "$RUNNER_TEMP/release/"
+
+      # The compiler generates faster pattern matching for Java 26 and later,
+      # and classes for the Java version it runs on. So building it once more on
+      # Java 26 gives a faster compiler, which needs Java 26 or later to run.
+      - name: Set up JDK 26
+        uses: actions/setup-java@v5
+        with:
+          java-version: '26'
+          distribution: 'zulu'
+          cache: 'maven'
+
+      - name: Build for Java 26
+        env:
+          NEW_VERSION: ${{ github.event.inputs.release-version }}
+        run: |
+          mvn -B -f target/checkout/pom.xml clean package -DskipTests
+          JAVA26_HOME="$RUNNER_TEMP/java26"
+          unzip -q "target/checkout/idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$JAVA26_HOME"
+          IDRIS2_PREFIX="$JAVA26_HOME/idris2-$NEW_VERSION/env" "$JAVA26_HOME/idris2-$NEW_VERSION/exec/idris2" --version
+          cp "target/checkout/idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" \
+            "$RUNNER_TEMP/release/idris2-$NEW_VERSION-java26.zip"
+
       - name: Publish to Github
         # release:prepare already created and pushed the v<version> tag, so
-        # attach the zip to that tag instead of recreating a rolling "latest"
+        # attach the zips to that tag instead of recreating a rolling "latest"
         # tag, which replaced the previous release on every run.
+        # The first zip comes from release:perform's checkout: that is the
+        # self-hosted build, the same one published to Maven Central.
         run: |
           gh release create "v${{ github.event.inputs.release-version }}" \
             --title "Release ${{ github.event.inputs.release-version }}" \
-            --notes "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for the changes in this release." \
-            idris-jvm-compiler/target/idris2-*.zip
+            --notes "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for the changes in this release. \`idris2-${{ github.event.inputs.release-version }}.zip\` runs on Java 21 and later. \`idris2-${{ github.event.inputs.release-version }}-java26.zip\` needs Java 26 or later and compiles faster." \
+            "$RUNNER_TEMP"/release/idris2-*.zip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

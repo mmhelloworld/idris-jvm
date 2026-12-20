@@ -1,6 +1,7 @@
 package io.github.mmhelloworld.idrisjvm.runtime;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -8,7 +9,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -91,5 +96,21 @@ class ChannelIoTest {
         assertThat(io.isEof()).isFalse();
         assertThat(io.getLine()).isEqualTo("last line");
         assertThat(io.isEof()).isTrue();
+    }
+
+    @Test
+    void nanosecondsOrderModificationTimesWithinSameSecond(@TempDir Path directory) throws IOException {
+        var earlier = modificationNanoseconds(directory, "2026-12-16T00:00:00.100Z");
+        var later = modificationNanoseconds(directory, "2026-12-16T00:00:00.900Z");
+
+        assertThat(earlier).isEqualTo(100_000_000);
+        assertThat(later).isEqualTo(900_000_000);
+    }
+
+    private static int modificationNanoseconds(Path directory, String time) throws IOException {
+        var file = directory.resolve("file");
+        Files.writeString(file, "");
+        Files.setLastModifiedTime(file, FileTime.from(Instant.parse(time)));
+        return ChannelIo.getModifiedTimeNsec(Files.readAttributes(file, BasicFileAttributes.class));
     }
 }

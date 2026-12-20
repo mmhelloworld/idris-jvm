@@ -17,7 +17,7 @@ Compile time tree: let f = Force (switch {arg:1}) in \{lamc:1} => let (x, (y, z)
 Detaggable arg types: [1]
 Compiled: \ {arg:1} => let f = Force Lazy (Main.switch {arg:1}) in
 \{lamc:1}=> case {lamc:1} of
-  { _builtin.CONS {tag = 1} [cons] {e:1} {e:2} => case {e:2} of  { _builtin.CONS {tag = 1} [cons] {e:3} {e:4} => _builtin.CONS {tag = 1} [cons] (f {e:1}) (_builtin.CONS {tag = 1} [cons] (f {e:3}) (f {e:4}))}
+  { _builtin.CONS {tag = 1} [cons] {x:1} {e:1} => case {e:1} of  { _builtin.CONS {tag = 1} [cons] {y:1} {z:1} => _builtin.CONS {tag = 1} [cons] (f {x:1}) (_builtin.CONS {tag = 1} [cons] (f {y:1}) (f {z:1}))}
   }
 Refers to: Main.case block in switch3, Main.{_:1}, Main.switch, Builtin.Pair, Prelude.Types.Nat
 Refers to (runtime): _builtin.CONS, Main.switch

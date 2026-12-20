@@ -25,6 +25,7 @@ modules = A.A, A.AB, B.B, B.BA, Main
 -- executable =
 -- opts =
 sourcedir = "src/"
+-- datadir =
 -- builddir =
 -- outputdir =
 
@@ -45,3 +46,9 @@ sourcedir = "src/"
 
 -- script to run after cleaning
 -- postclean =
+
+-- JVM classes (internal names, comma-separated) to generate FFI bindings for
+-- jvmimports =
+
+-- jars/dirs the JVM FFI reflector resolves those classes against
+-- jvmclasspath =

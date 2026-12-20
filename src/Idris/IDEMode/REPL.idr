@@ -1,9 +1,7 @@
 module Idris.IDEMode.REPL
 
-import Core.Context
 import Core.Directory
 import Core.Metadata
-import Core.Options
 import Core.Unify
 
 import Idris.Error
@@ -26,7 +24,6 @@ import Compiler.Jvm.Reflection
 import Protocol.Hex
 import Libraries.Utils.Path
 
-import Data.List
 import Data.String
 import System
 import System.File
@@ -142,6 +139,7 @@ process : {auto c : Ref Ctxt Defs} ->
           {auto s : Ref Syn SyntaxInfo} ->
           {auto m : Ref MD Metadata} ->
           {auto o : Ref ROpts REPLOpts} ->
+          {auto _ : Ref PostS PostSession} ->
           IDECommand -> Core IDEResult
 process (Interpret cmd)
     = replWrap $ interpret cmd
@@ -259,6 +257,7 @@ processCatch : {auto c : Ref Ctxt Defs} ->
                {auto s : Ref Syn SyntaxInfo} ->
                {auto m : Ref MD Metadata} ->
                {auto o : Ref ROpts REPLOpts} ->
+               {auto p : Ref PostS PostSession} ->
                IDECommand -> Core IDEResult
 processCatch cmd
     = do c' <- branch
@@ -368,11 +367,11 @@ displayIDEResult outf i  (REPL $ ProofFound x)
   = printIDEResult outf i $ AString $ show x
 displayIDEResult outf i  (REPL $ Missed cases)
   = printIDEResult outf i
-  $ AString $ showSep "\n"
+  $ AString $ joinBy "\n"
   $ map handleMissing' cases
 displayIDEResult outf i  (REPL $ CheckedTotal xs)
   = printIDEResult outf i
-  $ AString $ showSep "\n"
+  $ AString $ joinBy "\n"
   $ map (\ (fn, tot) => (show fn ++ " is " ++ show tot)) xs
 displayIDEResult outf i  (REPL $ LogLevelSet k)
   = printIDEResult outf i
@@ -398,10 +397,10 @@ displayIDEResult outf i (REPL $ Edited (MadeLemma lit name pty pappstr))
       }
 displayIDEResult outf i (REPL $ Edited (MadeWith lit wapp))
   = printIDEResult outf i
-  $ AString $ showSep "\n" (map (relit lit) wapp)
+  $ AString $ joinBy "\n" (map (relit lit) wapp)
 displayIDEResult outf i (REPL $ (Edited (MadeCase lit cstr)))
   = printIDEResult outf i
-  $ AString $ showSep "\n" (map (relit lit) cstr)
+  $ AString $ joinBy "\n" (map (relit lit) cstr)
 displayIDEResult outf i (FoundHoles holes)
   = printIDEResult outf i $ AHoleList $ map holeIDE holes
 displayIDEResult outf i (CompletionList ns r)
@@ -478,6 +477,7 @@ loop : {auto c : Ref Ctxt Defs} ->
        {auto s : Ref Syn SyntaxInfo} ->
        {auto m : Ref MD Metadata} ->
        {auto o : Ref ROpts REPLOpts} ->
+       {auto p : Ref PostS PostSession} ->
        Core ()
 loop
     = do res <- getOutput
@@ -515,6 +515,7 @@ replIDE : {auto c : Ref Ctxt Defs} ->
           {auto s : Ref Syn SyntaxInfo} ->
           {auto m : Ref MD Metadata} ->
           {auto o : Ref ROpts REPLOpts} ->
+          {auto p : Ref PostS PostSession} ->
           Core ()
 replIDE
     = do res <- getOutput

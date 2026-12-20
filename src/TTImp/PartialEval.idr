@@ -1,12 +1,10 @@
 module TTImp.PartialEval
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
+import Data.String
+
 import Core.Env
 import Core.Hash
 import Core.Metadata
-import Core.Normalise
 import Core.Value
 import Core.UnifyState
 
@@ -21,8 +19,6 @@ import TTImp.Unelab
 
 import Protocol.Hex
 
-import Data.List
-import Data.SnocList
 import Libraries.Data.NameMap
 import Libraries.Data.NatSet
 import Libraries.Data.WithDefault
@@ -274,7 +270,7 @@ mkSpecDef {vars} fc gdef pename sargs fn stk
                                       pure (show (i, arg'))) sargs
                       pure $ "Specialising " ++ show fnfull ++
                              " (" ++ show fn ++ ") -> \{show pename} by " ++
-                             showSep ", " args'
+                             joinBy ", " args'
            let sty = specialiseTy 0 staticargs (type gdef)
            logTermNF "specialise" 3 ("Specialised type " ++ show pename) Env.empty sty
 
@@ -304,13 +300,13 @@ mkSpecDef {vars} fc gdef pename sargs fn stk
            logC "specialise" 5 $
                    do inpats <- traverse unelabDef pats
                       pure $ "Attempting to specialise:\n" ++
-                             showSep "\n" (map showPat inpats)
+                             joinBy "\n" (map showPat inpats)
 
            Just newpats <- getSpecPats fc pename fn stk !(nf defs Env.empty (type gdef))
                                        sargs staticargs pats
                 | Nothing => pure (applyStackWithFC (Ref fc Func fn) stk)
            log "specialise" 5 $ "New patterns for " ++ show pename ++ ":\n" ++
-                    showSep "\n" (map showPat newpats)
+                    joinBy "\n" (map showPat newpats)
            processDecl [InPartialEval] (MkNested []) Env.empty
                        (IDef fc (Resolved peidx) newpats)
            setAllPublic False
@@ -409,7 +405,7 @@ specialise {vars} fc env gdef fn stk
         defs <- get Ctxt
         sargs <- for sargs $ traversePair $ traverseArgMode $ \ tm =>
                    normalise defs Env.empty tm
-        let nhash = hash !(traverse toFullNames $ mapMaybe getStatic $ map snd sargs)
+        let nhash = hash !(toFullNames $ mapMaybe getStatic $ map snd sargs)
                        `hashWithSalt` fnfull -- add function name to hash to avoid namespace clashes
         let pename = NS partialEvalNS
                      (UN $ Basic ("PE_" ++ nameRoot fnfull ++ "_" ++ asHex (cast nhash)))

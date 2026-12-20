@@ -3,15 +3,9 @@ module TTImp.Elab.Check
 -- used by the checkers for each construct. Also some utility functions for
 -- reading and writing elaboration state
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Env
 import Core.Metadata
-import Core.Normalise
 import Core.Unify
-import Core.UnifyState
-import Core.TT
 import Core.Value
 
 import Idris.REPL.Opts
@@ -20,15 +14,12 @@ import Idris.Syntax
 import TTImp.TTImp
 
 import Data.Either
-import Data.List
-import Data.SnocList
 import Libraries.Data.IntMap
 import Libraries.Data.NameMap
 import Libraries.Data.UserNameMap
 import Libraries.Data.WithDefault
 
 import Libraries.Data.List.SizeOf
-import Libraries.Data.SnocList.SizeOf
 
 import Libraries.Data.VarSet
 
@@ -82,6 +73,18 @@ covering
 Show (ImplBinding vars) where
   show (NameBinding _ c p tm ty) = show (tm, ty)
   show (AsBinding c p tm ty pat) = show (tm, ty) ++ "@" ++ show tm
+
+export
+HasNames (ImplBinding vars) where
+  full gam (NameBinding fc c p tm ty)
+      = pure $ NameBinding fc c !(full gam p) !(full gam tm) !(full gam ty)
+  full gam (AsBinding c p tm ty pat)
+      = pure $ AsBinding c !(full gam p) !(full gam tm) !(full gam ty) !(full gam pat)
+
+  resolved gam (NameBinding fc c p tm ty)
+      = pure $ NameBinding fc c !(resolved gam p) !(resolved gam tm) !(resolved gam ty)
+  resolved gam (AsBinding c p tm ty pat)
+      = pure $ AsBinding c !(resolved gam p) !(resolved gam tm) !(resolved gam ty) !(resolved gam pat)
 
 export
 bindingMetas : ImplBinding vars -> NameMap Bool

@@ -1,15 +1,11 @@
 module Yaffle.REPL
 
+import Data.String
+
 import Core.AutoSearch
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Env
-import Core.FC
 import Core.Metadata
-import Core.Normalise
 import Core.Termination
-import Core.TT
 import Core.Unify
 
 import Idris.REPL.Opts
@@ -107,13 +103,13 @@ process (Missing n_in)
                              case isCovering tot of
                                   MissingCases cs =>
                                      coreLift_ (putStrLn (show fn ++ ":\n" ++
-                                                 showSep "\n" (map show cs)))
+                                                 joinBy "\n" (map show cs)))
                                   NonCoveringCall ns =>
                                      coreLift_ (putStrLn
                                          (show fn ++ ": Calls non covering function"
                                            ++ case ns of
                                                    [fn] => " " ++ show fn
-                                                   _ => "s: " ++ showSep ", " (map show ns)))
+                                                   _ => "s: " ++ joinBy ", " (map show ns)))
                                   _ => coreLift_ $ putStrLn (show fn ++ ": All cases covered"))
                         (map fst ts)
                        pure True

@@ -1,22 +1,18 @@
 module TTImp.Unelab
 
 import Core.Case.CaseTree
-import Core.Context
 import Core.Context.Log
 import Core.Env
 import Core.Normalise
 import Core.Value
-import Core.TT
 
 import TTImp.TTImp
 
-import Data.List
 import Data.String
 
 import Libraries.Data.VarSet
 
 import Libraries.Data.List.SizeOf
-import Libraries.Data.SnocList.SizeOf
 
 %default covering
 
@@ -414,7 +410,7 @@ unelabNest mode nest env (Meta fc n i args)
 
     showNScope : List Name -> String
     showNScope [] = "[no locals in scope]"
-    showNScope ns = "[locals in scope: " ++ showSep ", " (map show (nub ns)) ++ "]"
+    showNScope ns = "[locals in scope: " ++ joinBy ", " (map show (nub ns)) ++ "]"
 
     showScope : List (Term vars) -> String
     showScope ts = " " ++ showNScope (mapMaybe toName ts)

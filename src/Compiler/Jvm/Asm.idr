@@ -15,8 +15,8 @@ import Data.List.Lazy
 import Data.List1
 import Data.Maybe
 import Data.String
-import Libraries.Data.SortedMap
-import Libraries.Data.SortedSet
+import Data.SortedMap
+import Data.SortedSet
 import Libraries.Data.String.Extra
 import Data.Vect
 import Debug.Trace
@@ -509,7 +509,7 @@ record SpecialisedSignature where
 
 public export
 Show SpecialisedSignature where
-  show (MkSpecialisedSig name _ type) = show name ++ " : " ++ showSep " -> " (show <$> (type.parameterTypes ++ [type.returnType]))
+  show (MkSpecialisedSig name _ type) = show name ++ " : " ++ joinBy " -> " (show <$> (type.parameterTypes ++ [type.returnType]))
 
 -- A function may need more than one specialisation (e.g. called with Int at one
 -- site and Long at another).  The list holds one entry per unique param-type
@@ -589,8 +589,8 @@ Show SpecialisedConstructor where
   show (MkSpecialisedCon name _ _ paramTypes fieldTypes specClassName tconClassName tconFamilyBase) =
     show name ++ " -> " ++ specClassName ++ " [tcon=" ++ tconClassName
     ++ ", base=" ++ tconFamilyBase ++ "] ("
-    ++ showSep ", " (show <$> paramTypes) ++ ") [fields="
-    ++ showSep ", " (show <$> fieldTypes) ++ "]"
+    ++ joinBy ", " (show <$> paramTypes) ++ ") [fields="
+    ++ joinBy ", " (show <$> fieldTypes) ++ "]"
 
 public export
 ConSpecialisationPlan : Type
@@ -866,6 +866,18 @@ export
 %foreign "jvm:#JAVA_VERSION(int),io/github/mmhelloworld/idrisjvm/assembler/Assembler"
 javaClassFileVersion : Int
 
+%foreign "jvm:#CONSTRUCTOR_ID_FIELD_CLASS_VERSION(int),io/github/mmhelloworld/idrisjvm/assembler/Assembler"
+constructorIdFieldClassFileVersion : Int
+
+||| Whether pattern matching reads the id of a data constructor from a field
+||| instead of calling `getConstructorId` of the interface. That is faster where
+||| many classes are seen, but the C2 compiler before Java 26 can lose the value
+||| of such a field (JDK-8327963). An older Java can't load classes that are
+||| generated for Java 26, so the choice is safe to make from the target version.
+export
+isConstructorIdInField : Bool
+isConstructorIdInField = javaClassFileVersion >= constructorIdFieldClassFileVersion
+
 export
 Show Scope where
     show scope = showType "Scope" [
@@ -1086,7 +1098,9 @@ callbackIfaceType programName sig = IRef (mkCallbackIfaceName programName sig) I
 export
 parseCallbackIfaceType : InferredType -> Maybe InferredFunctionType
 parseCallbackIfaceType (IRef className _ _) =
-  case unpack (last (split (== '/') className)) of
+  let leaf = simpleClassName className in
+  if not (startsWith leaf "Fn$") then Nothing else
+  case unpack leaf of
     'F' :: 'n' :: '$' :: rest => do
       slots <- decodeSlots rest
       case reverse slots of

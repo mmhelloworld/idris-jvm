@@ -1,6 +1,5 @@
 module Core.Termination
 
-import Core.Context
 import Core.Context.Log
 import Core.Env
 import Core.Normalise
@@ -117,6 +116,6 @@ checkTotal loc n_in
                            => checkPositive loc n
                        _ => do whenJust (refersToM =<< mgdef) $ \ refs =>
                                  log "totality" 5 $ "  Mutually defined with:"
-                                                 ++ show !(traverse toFullNames (keys refs))
+                                                 ++ show !(toFullNames (keys refs))
                                checkTerminating loc n
               t => pure t

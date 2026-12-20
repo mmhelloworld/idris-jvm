@@ -80,35 +80,34 @@ for monomorphization regressions (`inferDef`, `rewriteSpecCalls`,
 # Typecheck workload & comparing against the Chez backend
 
 A second harness measures **pure elaboration**: `idris2 --typecheck
-idris2.ipkg` on a pristine copy of the compiler sources (304 modules, no
+idris2.ipkg` on a pristine copy of the compiler sources (about 290 modules, no
 codegen). This is the workload where the JVM and Chez backends are directly
-comparable, since both run the identical frontend on identical sources and
-neither generates code.
+comparable, since neither generates code.
+
+Both compilers typecheck the **same upstream sources**, and the JVM compiler is
+built from a commit that has that upstream commit merged, so the frontends match
+apart from this fork's own changes.
 
 ## One-time setup: the Chez reference
 
 ```sh
 brew install chezscheme
-./profiling/setup-chez.sh          # ~20-30 min; creates ../idris-jvm-chez-ref
+git remote add upstream https://github.com/idris-lang/Idris2 && git fetch upstream
+./profiling/setup-chez.sh          # creates ../idris-jvm-chez-ref
 ```
 
-This builds a self-hosted chez-backend compiler from the **current commit**
-in a git worktree, then typecheck-builds and installs prelude/base/linear/
-network/contrib into the worktree's `bootstrap-build` prefix.
+This builds a self-hosted Chez compiler and its libraries from plain upstream
+sources, by default at the newest upstream commit merged into `HEAD` (`-r`
+selects another). Re-run it after merging upstream.
 
-Why the script is not just `make bootstrap`: this fork's libraries contain
-jvm-only `%foreign` specifiers. Specifier validation runs at **code
-generation** time only, so the chez compiler typechecks all of them fine —
-but `make bootstrap` builds libraries with `IDRIS2_INC_CGS=chez`
-(incremental codegen), which fails on them. The script lets the bootstrap
-fail after the compiler binary exists, then installs the libraries with
-`IDRIS2_INC_CGS` unset. The same rule applies to anything you run under the
-chez binary yourself: **keep `IDRIS2_INC_CGS` unset.**
+Why not build this fork with Chez: its sources have jvm-only `%foreign`
+specifiers, which fail at code generation. `make bootstrap` then leaves the
+checked-in bootstrap image in `build/exec`. That is a working compiler, but an
+older release with a different frontend. **All Chez numbers from before December
+2026 were measured with that image and are not valid**, here and in
+`docs/generated-code-performance.md`. The scripts now refuse such a build.
 
-The chez binary is a *yardstick*: its run-to-run variance is near zero
-(single-threaded, CPU-bound), so it doubles as a sanity check on machine
-conditions. It does not need rebuilding every commit — only when you want
-the yardstick itself to include frontend changes.
+Keep `IDRIS2_INC_CGS` unset when running the reference yourself.
 
 ## Timing comparison
 
@@ -192,9 +191,34 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
   evaluator environments — frontend-algorithmic, not a codegen issue.
 - `DirectMethodHandle.allocateInstance` = capturing-lambda allocation
   (largely Core-monad `>>=` closures).
-- Chez reference numbers for context: chez typechecks this workload in
-  ~175s on an M-series laptop; the JVM stage-2 compiler was at ~2.2x that
-  before the trampoline-frame work and ~1.8-1.9x after (August 2026).
+- Reference numbers (December 2026, M-series laptop, typechecking upstream
+  `7727b3047a`): Chez 113-120s, JVM stage-2 144s serial and 57s with
+  `IDRIS2_BUILD_JOBS=4`. Runs differ by 3%, so alternate the two compilers when
+  looking for small gains.
+- `--jobs <n>` or `IDRIS2_BUILD_JOBS=<n>` (experimental, off by default) typechecks up to `n`
+  modules in parallel. The longest dependency chain limits it, so more than 4
+  workers gained little. The TTCs must stay identical to those of a serial
+  build: `diff -rq` the two `build/ttc` directories.
+- Full builds (`--build idris2.ipkg`, two runs each): Chez compiling itself
+  151-152s (typecheck 113 + codegen 38); JVM compiling itself 195-200s serial
+  (155 + 43) and 106-108s with 4 workers (64 + 43).
+- The execution samples of JFR miss interface dispatch stubs and more. For the
+  whole picture on macOS, run `sample <pid>` on the JVM and map the addresses
+  with `jcmd <pid> Compiler.codelist`.
+- Every `case` gets the constructor ID with an interface call, which is slow
+  where many classes are seen. Classes for Java 26 or later read it from a
+  field of a common superclass instead (`IdrisConstructor`): typechecking is
+  14% faster, a full build with 4 workers 8%. That is NOT safe before Java 26:
+  C2 can read 0 from the field when it removes an allocation (JDK-8327963;
+  JDK 21.0.1 fails on any undefined name, and is fine with
+  `-XX:-EliminateAllocations`). Choosing between the two when the program
+  starts made Java 21 3.5% slower, so the target version decides. Virtual
+  methods instead of the field gained 1% at best.
+- To measure on another JDK, give each JDK its own copy of the compiler: the
+  class data archive next to it is rebuilt whenever the Java version changes.
+- `--timing 3` shows the phases of JVM code generation and how many functions
+  each inference round visits. Changes there that aren't meant to change the
+  output should leave the class files byte-identical.
 
 ## Files
 

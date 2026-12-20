@@ -17,8 +17,14 @@ else
     unset VALGRIND
 fi
 
+# set to number of seconds to enforce a timeout
+TIMEOUT=
 idris2_no_clean() {
-    $idris2 --no-banner --console-width 0 --no-color "$@"
+    if [ -z "$TIMEOUT" ]; then
+        $idris2 --no-banner --console-width 0 --no-color "$@"
+    else
+        timeout "$TIMEOUT" "$idris2" --no-banner --console-width 0 --no-color "$@"
+    fi
 }
 
 idris2() {
@@ -114,6 +120,10 @@ EOF
 # normalise machine names
 clean_names() {
     awk "$_awk_clean_name"
+}
+
+clean_version() {
+    sed -e "s/$NAME_VERSION/idris2-x.y.z/g"
 }
 
 append_package_path() {

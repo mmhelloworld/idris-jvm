@@ -2,16 +2,10 @@ module TTImp.Elab.ImplicitBind
 -- Machinery needed for handling implicit name bindings (either pattern
 -- variables or unbound implicits as type variables)
 
-import Core.Context
-import Core.Context.Log
-import Core.Core
 import Core.Coverage
 import Core.Env
 import Core.Metadata
-import Core.Normalise
 import Core.Unify
-import Core.UnifyState
-import Core.TT
 import Core.Value
 
 import Idris.REPL.Opts
@@ -21,7 +15,6 @@ import TTImp.Elab.Check
 import TTImp.Elab.Delayed
 import TTImp.TTImp
 
-import Data.List
 import Libraries.Data.NameMap
 import Libraries.Data.SnocList.SizeOf
 
@@ -341,11 +334,12 @@ getToBind {vars} fc elabmode impmode env excepts
          -- Make sure all the hole names are normalised in the implicitly
          -- bound types, because otherwise we'll bind them too
          res <- normImps defs [] tob
-         let hnames = map fst res
          -- Return then in dependency order
-         let res' = depSort hnames res
-         log "elab.implicits" 10 $ "Bound names: " ++ show res
-         log "elab.implicits" 10 $ "Sorted: " ++ show res'
+         let res' = depSort res
+         logC "elab.implicits" 10 $ do
+           pure $ "Bound names: " ++ show !(toFullNames res)
+         logC "elab.implicits" 10 $ do
+           pure $ "Sorted: " ++ show !(toFullNames res')
          pure res'
   where
     normBindingTy : Defs -> ImplBinding vars -> Core (ImplBinding vars)
@@ -353,14 +347,14 @@ getToBind {vars} fc elabmode impmode env excepts
         = do case impmode of
                   COVERAGE => do tynf <- nf defs env ty
                                  when !(isEmpty defs env tynf) $
-                                    throw (InternalError "Empty pattern in coverage check")
+                                    throw ImpossibleCase
                   _ => pure ()
              pure $ NameBinding loc c p tm !(normaliseType defs env ty)
     normBindingTy defs (AsBinding c p tm ty pat)
         = do case impmode of
                   COVERAGE => do tynf <- nf defs env ty
                                  when !(isEmpty defs env tynf) $
-                                    throw (InternalError "Empty pattern in coverage check")
+                                    throw ImpossibleCase
                   _ => pure ()
              pure $ AsBinding c p tm !(normaliseType defs env ty)
                                      !(normaliseHoles defs env pat)
@@ -393,27 +387,24 @@ getToBind {vars} fc elabmode impmode env excepts
 
     -- Insert the hole/binding pair into the list before the first thing
     -- which refers to it
-    insert : (Name, ImplBinding vars) -> List Name -> List Name ->
-             List (Name, ImplBinding vars) ->
-             List (Name, ImplBinding vars)
-    insert h ns sofar [] = [h]
-    insert (hn, bty) ns sofar ((hn', bty') :: rest)
-        = let used = filter (\n => elem n ns) (keys (bindingMetas bty')) in
-              -- 'used' is to make sure we're only worrying about metavariables
-              -- introduced in *this* expression (there may be others unresolved
-              -- from elsewhere, for type inference purposes)
-              if hn `elem` used
-                 then (hn, bty) ::
-                      (hn', bty') :: rest
-                 else (hn', bty') ::
-                          insert (hn, bty) ns (hn' :: sofar) rest
+    -- Each binding comes with the metavariables it refers to, so that they
+    -- are only collected once and not every time something is inserted
+    insert : (Name, ImplBinding vars, NameMap Bool) ->
+             List (Name, ImplBinding vars, NameMap Bool) ->
+             List (Name, ImplBinding vars, NameMap Bool)
+    insert h [] = [h]
+    insert h@(hn, _) (h'@(_, _, used) :: rest)
+        = if isJust (lookup hn used)
+             then h :: h' :: rest
+             else h' :: insert h rest
 
     -- Sort the list of implicits so that each binding is inserted *after*
     -- all the things it depends on (assumes no cycles)
-    depSort : List Name -> List (Name, ImplBinding vars) ->
-              List (Name, ImplBinding vars)
-    depSort hnames [] = []
-    depSort hnames (h :: hs) = insert h hnames [] (depSort hnames hs)
+    depSort : List (Name, ImplBinding vars) -> List (Name, ImplBinding vars)
+    depSort hs
+        = map (\ (n, bty, _) => (n, bty)) $
+              foldr (\ (n, bty), sorted => insert (n, bty, bindingMetas bty) sorted)
+                    [] hs
 
 export
 checkBindVar : {vars : _} ->
@@ -456,7 +447,8 @@ checkBindVar rig elabinfo nest env fc nm topexp
                    case implicitMode elabinfo of
                         PI _ => setInvertible fc n
                         _ => pure ()
-                   log "elab.implicits" 5 $ "Added Bound implicit " ++ show (n, (rig, tm, exp, bty))
+                   logC "elab.implicits" 5 $ do
+                     pure $ "Added Bound implicit " ++ show (n, (rig, tm, !(toFullNames exp), !(toFullNames bty)))
                    update EST { boundNames $= ((n, NameBinding fc rig Explicit tm exp) ::),
                                 toBind $= ((n, NameBinding fc rig Explicit tm bty) :: ) }
 

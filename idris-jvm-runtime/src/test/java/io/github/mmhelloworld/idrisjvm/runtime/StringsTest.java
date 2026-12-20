@@ -30,4 +30,14 @@ class StringsTest {
         assertThat(Strings.pack(IdrisList.fromIterable(asList('a', 'b', 'c'))))
             .isEqualTo("abc");
     }
+
+    @Test
+    void substring() {
+        assertThat(Strings.substring(1, 3, "hello")).isEqualTo("ell");
+        assertThat(Strings.substring(-2, 3, "hello")).isEqualTo("hel");
+        assertThat(Strings.substring(2, -1, "hello")).isEmpty();
+        assertThat(Strings.substring(10, 3, "hello")).isEmpty();
+        assertThat(Strings.substring(2, Integer.MAX_VALUE, "hello")).isEqualTo("llo");
+        assertThat(Strings.substring(Integer.MAX_VALUE, Integer.MAX_VALUE, "hello")).isEmpty();
+    }
 }

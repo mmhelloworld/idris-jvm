@@ -140,6 +140,25 @@ should target this file (`CHANGELOG_NEXT`).
 
 ### Backend changes
 
+#### JVM Backend
+
+* Pattern matching reads the constructor from a field instead of calling a
+  method when the generated classes are for Java 26 or later, which made the
+  compiler build itself about 8% faster with 4 workers. Classes are for the
+  Java version that the compiler runs on, unless `IDRIS_JVM_TARGET_VERSION`
+  says otherwise, and code for earlier versions is the same as before: their
+  JIT compiler can read a wrong value from such a field
+  ([JDK-8327963](https://bugs.openjdk.org/browse/JDK-8327963)).
+  To compile on Java 26 for an older Java, set `IDRIS_JVM_TARGET_VERSION`, for
+  example to `21`.
+* Releases have a second download, `idris2-<version>-java26.zip`, with the
+  compiler built for Java 26. It needs Java 26 or later.
+* The compiler runs on Java versions that are newer than the ASM library it
+  uses knows about, and ASM is updated to 9.11.1.
+* Launchers of executables pass `--enable-native-access=ALL-UNNAMED` to Java.
+  Without it, Java 24 and later print a warning about the terminal library
+  whenever the compiler starts, and a future version will refuse the access.
+
 #### RefC Backend
 
 * Fixed an issue to do with `alligned_alloc` not existing on older MacOS

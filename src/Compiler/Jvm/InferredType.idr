@@ -195,6 +195,11 @@ public export
 idrisObjectClass : String
 idrisObjectClass = getRuntimeClass "IdrisObject"
 
+||| Superclass of the data constructor classes that keep their id in a field
+public export
+idrisConstructorClass : String
+idrisConstructorClass = getRuntimeClass "IdrisConstructor"
+
 %inline
 public export
 arraysClass : String

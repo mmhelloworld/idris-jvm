@@ -2053,16 +2053,21 @@ parameters {auto c : Ref Ctxt Defs} {auto s : Ref Syn SyntaxInfo} {auto stateRef
         variableTypes <- getVariableTypes
         optTy <- coreLift $ Map.get variableTypes idrisObjectVariableIndex
         let idrisObjectVariableType = fromMaybe IUnknown $ nullableToMaybe optTy
-        let isIdrisObject = idrisObjectVariableType /= IUnknown && idrisObjectVariableType /= inferredObjectType
-        let targetType = if (not isIdrisObject) then idrisObjectType else idrisObjectVariableType
-        loadVar variableTypes idrisObjectVariableType targetType idrisObjectVariableIndex
-        when (not isIdrisObject) $ do
-            storeVar idrisObjectType idrisObjectType idrisObjectVariableIndex
-            loadVar !getVariableTypes idrisObjectType idrisObjectType idrisObjectVariableIndex
         let hasTypeCase = any isTypeCase alts
-        let constructorIdType = if hasTypeCase then "Ljava/lang/String;" else "I"
-        let constructorGetter = if hasTypeCase then "getStringConstructorId" else "getConstructorId"
-        invokeMethod InvokeInterface idrisObjectClass constructorGetter ("()" ++ constructorIdType) True
+        if isConstructorIdInField && not hasTypeCase
+            then do
+                loadVar variableTypes idrisObjectVariableType inferredObjectType idrisObjectVariableIndex
+                invokeMethod InvokeStatic idrisConstructorClass "constructorIdOf" "(Ljava/lang/Object;)I" False
+            else do
+                let isIdrisObject = idrisObjectVariableType /= IUnknown && idrisObjectVariableType /= inferredObjectType
+                let targetType = if (not isIdrisObject) then idrisObjectType else idrisObjectVariableType
+                loadVar variableTypes idrisObjectVariableType targetType idrisObjectVariableIndex
+                when (not isIdrisObject) $ do
+                    storeVar idrisObjectType idrisObjectType idrisObjectVariableIndex
+                    loadVar !getVariableTypes idrisObjectType idrisObjectType idrisObjectVariableIndex
+                let constructorIdType = if hasTypeCase then "Ljava/lang/String;" else "I"
+                let constructorGetter = if hasTypeCase then "getStringConstructorId" else "getConstructorId"
+                invokeMethod InvokeInterface idrisObjectClass constructorGetter ("()" ++ constructorIdType) True
         if hasTypeCase
             then assembleStringConstructorSwitch returnType fc idrisObjectVariableIndex alts def
             else assembleConstructorSwitch returnType fc idrisObjectVariableIndex alts def

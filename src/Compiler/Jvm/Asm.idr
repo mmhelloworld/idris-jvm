@@ -866,6 +866,18 @@ export
 %foreign "jvm:#JAVA_VERSION(int),io/github/mmhelloworld/idrisjvm/assembler/Assembler"
 javaClassFileVersion : Int
 
+%foreign "jvm:#CONSTRUCTOR_ID_FIELD_CLASS_VERSION(int),io/github/mmhelloworld/idrisjvm/assembler/Assembler"
+constructorIdFieldClassFileVersion : Int
+
+||| Whether pattern matching reads the id of a data constructor from a field
+||| instead of calling `getConstructorId` of the interface. That is faster where
+||| many classes are seen, but the C2 compiler before Java 26 can lose the value
+||| of such a field (JDK-8327963). An older Java can't load classes that are
+||| generated for Java 26, so the choice is safe to make from the target version.
+export
+isConstructorIdInField : Bool
+isConstructorIdInField = javaClassFileVersion >= constructorIdFieldClassFileVersion
+
 export
 Show Scope where
     show scope = showType "Scope" [

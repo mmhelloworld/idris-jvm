@@ -206,10 +206,16 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
   whole picture on macOS, run `sample <pid>` on the JVM and map the addresses
   with `jcmd <pid> Compiler.codelist`.
 - Every `case` gets the constructor id with an interface call, which is slow
-  where many classes are seen. Keeping the id in a field of a common superclass
-  was 12% faster but is NOT safe: C2 can read 0 from the field when it removes
-  an allocation (probably JDK-8327963; JDK 21.0.1 fails on any undefined name).
-  Virtual methods instead of the field gained 1% at best.
+  where many classes are seen. Classes for Java 26 or later read it from a
+  field of a common superclass instead (`IdrisConstructor`): typechecking is
+  14% faster, a full build with 4 workers 8%. That is NOT safe before Java 26:
+  C2 can read 0 from the field when it removes an allocation (JDK-8327963;
+  JDK 21.0.1 fails on any undefined name, and is fine with
+  `-XX:-EliminateAllocations`). Choosing between the two when the program
+  starts made Java 21 3.5% slower, so the target version decides. Virtual
+  methods instead of the field gained 1% at best.
+- To measure on another JDK, give each JDK its own copy of the compiler: the
+  class data archive next to it is rebuilt whenever the Java version changes.
 - `--timing 3` shows the phases of JVM code generation and how many functions
   each inference round visits. Changes there that aren't meant to change the
   output should leave the class files byte-identical.

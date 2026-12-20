@@ -127,6 +127,25 @@ public final class Runtime {
         return result;
     }
 
+    /** Tells a frame, which asks for another call into a tail-recursive group, from the group's result. */
+    public static int tcIsFrame(Object value) {
+        return value instanceof TcFrame ? 1 : 0;
+    }
+
+    /**
+     * Returns a frame to the pool once its arguments have been read. The result is the depth that the
+     * call made from the frame starts counting from.
+     */
+    public static int tcRelease(Object frameObj) {
+        var frame = (TcFrame) frameObj;
+        Arrays.fill(frame.args, null);
+        var pool = framePool();
+        if (pool.size() < TC_FRAME_POOL_LIMIT) {
+            pool.offerLast(frame);
+        }
+        return 0;
+    }
+
     /** Shared trampoline loop, kept for code generated before the per-group loops. */
     public static Object tailRecFrame(Object fObj, Object frameObj) {
         var f = (Function<Object, Object>) fObj;

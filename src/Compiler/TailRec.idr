@@ -118,6 +118,7 @@ module Compiler.TailRec
 
 import Data.List1
 import Data.SortedSet
+import Data.String
 import Data.Vect
 import Data.SortedMap as M
 import Libraries.Data.Graph
@@ -240,15 +241,11 @@ tcFunction = MN "$tcOpt"
 tcArgName : Name
 tcArgName = MN "$a" 0
 
-tcFrameArgName : Name
-tcFrameArgName = MN "$tcFrame" 0
-
--- The trampoline runs on a single mutable frame (Runtime.TcFrame) instead of
--- a fresh TcContinue constructor per iteration: `fn` selects the group
--- member to run next (0 = done, result in slot 0) and the argument slots are
--- overwritten in place. The helpers below are static methods on the runtime
--- class, so they resolve by name without any backend support and stay
--- monomorphic (one frame class program-wide).
+-- A frame (Runtime.TcFrame) carries a pending call into a group across an
+-- unwinding of the stack: `fn` selects the group member to call and the
+-- argument slots hold its arguments. The helpers below are static methods on
+-- the runtime class, so they resolve by name without any backend support and
+-- stay monomorphic (one frame class program-wide).
 tcRuntimeHelper : String -> Name
 tcRuntimeHelper fn = NS (mkNamespace "io.github.mmhelloworld.idrisjvm.runtime.Runtime") (UN $ Basic fn)
 
@@ -276,71 +273,10 @@ appendToName suffix n =
   let (ns, name) = splitNS n
   in NS ns (UN $ Basic (show name ++ suffix))
 
--- Converts a single function in a mutually tail-recursive
--- group of functions to a single branch in an integer switch
--- on the frame's function index. The branch reads the function's
--- arguments out of the frame and calls the converted function,
--- which receives the frame as an extra trailing parameter (trailing
--- so `$idrisTailRec` self-call rebinding, which stores parameters
--- by position, still hits the original argument slots). Recursive
--- calls within the group store the callee's index and arguments
--- back into the frame instead of allocating a constructor.
-conAlt : TcGroup -> TcFunction -> (NamedConstAlt, Function)
-conAlt (MkTcGroup tcIx funs) (MkTcFunction n ix args exp fc) =
-  let frameLocal = NmLocal EmptyFC tcArgName
-      argReads = map (\slot => tcHelperApp "tcGet" [frameLocal, tcIntLit slot])
-                     [0 .. cast (length args)]
-      boundArgReads = zipWith (\argRead, _ => argRead) argReads args
-      functionApplication = NmApp emptyFC (NmRef emptyFC newName) (boundArgReads ++ [frameLocal])
-      tailRecOptimizedFunction = MkFunction newName fc (args ++ [tcFrameArgName]) (toTc exp)
-   in (MkNConstAlt (I ix) functionApplication, tailRecOptimizedFunction)
-
-   where
-     newName : Name
-     newName = appendToName ("$tc" ++ show ix) n
-
-     frameArg : NamedCExp
-     frameArg = NmLocal EmptyFC tcFrameArgName
-
-     mutual
-
-       -- this is returned in case we arrived at a result
-       -- (an expression not corresponding to a recursive
-       -- call in tail position).
-       tcDone : NamedCExp -> NamedCExp
-       tcDone x = tcHelperApp "tcDone" [frameArg, x]
-
-       -- this is returned in case we arrived at a recursive call
-       -- in tail position. The index indicates the next "function"
-       -- to call, the list of expressions are the function's
-       -- arguments.
-       tcContinue : (index : Int) -> List NamedCExp -> NamedCExp
-       tcContinue ix values = tcFillFrame frameArg ix values
-
-       -- recursively converts an expression. Only the `NmApp` case is
-       -- interesting, the rest is pretty much boiler plate.
-       toTc : NamedCExp -> NamedCExp
-       toTc (NmLet fc x y z) = NmLet fc x y $ toTc z
-       toTc x@(NmApp _ (NmRef _ (UN (Basic "$idrisTailRec"))) xs) = x
-       toTc x@(NmApp _ (NmRef _ n) xs) =
-         case lookup n funs of
-           Just v  => tcContinue v.index xs
-           Nothing => tcDone x
-       toTc (NmConCase fc sc a d) = NmConCase fc sc (map con a) (map toTc d)
-       toTc (NmConstCase fc sc a d) = NmConstCase fc sc (map const a) (map toTc d)
-       toTc x@(NmCrash {}) = x
-       toTc x = tcDone x
-
-       con : NamedConAlt -> NamedConAlt
-       con (MkNConAlt x y tag xs z) = MkNConAlt x y tag xs (toTc z)
-
-       const : NamedConstAlt -> NamedConstAlt
-       const (MkNConstAlt x y) = MkNConstAlt x (toTc y)
-
 -- The number of mutual tail calls a group makes as plain method calls
--- before it continues on the trampoline. Every non-tail call into a group
--- starts counting again, so nested recursion can hold this many extra stack
--- frames per level.
+-- before it unwinds and starts again. Every non-tail call into a group
+-- starts counting from zero, so nested recursion can hold this many extra
+-- stack frames per level.
 tcDirectCallLimit : Int
 tcDirectCallLimit = 32
 
@@ -349,14 +285,18 @@ tcDepthArgName = MN "$tcDepth" 0
 
 -- Names carry the group and member indexes because distinct names can
 -- print alike (with blocks and case blocks of one function do).
-tcVariantName : String -> (group : Int) -> (index : Int) -> Name -> Name
-tcVariantName label group index = appendToName (label ++ show group ++ "$" ++ show index)
+tcDirectLabel : String
+tcDirectLabel = "$tcd"
 
 tcDirectName : (group : Int) -> (index : Int) -> Name -> Name
-tcDirectName = tcVariantName "$tcd"
+tcDirectName group index = appendToName (tcDirectLabel ++ show group ++ "$" ++ show index)
 
-tcTrampolineName : (group : Int) -> (index : Int) -> Name -> Name
-tcTrampolineName = tcVariantName "$tce"
+||| Whether a function is the direct variant of a member of a tail-call group
+export
+isTcDirectName : Name -> Bool
+isTcDirectName (NS _ name) = isTcDirectName name
+isTcDirectName (UN (Basic name)) = isInfixOf tcDirectLabel name
+isTcDirectName _ = False
 
 maxCasesInTcFunction : Nat
 maxCasesInTcFunction = 10
@@ -383,19 +323,26 @@ splitTcFun groupIndex branches = go [] 0 branches where
     let (currentCases, nextCases) = splitAt maxCasesInTcFunction branches
     in go (createFunction index (isCons nextCases) currentCases :: acc) (index + 1) nextCases
 
--- Converts a group of mutually tail recursive functions
--- to a list of toplevel function declarations. `tailRecLoopName`
--- is the name of the toplevel function that does the
--- infinite looping (function `__tailRec` in the example at
--- the top of this module).
+-- Converts a group of mutually tail recursive functions to a list of
+-- toplevel function declarations.
+--
+-- Bounded stack growth: chains of mutual tail calls are short in practice
+-- (a self-hosting typecheck averages 2.5 calls per entry into a group and
+-- 99% of entries stay under 32), so the members call each other as plain
+-- methods, with typed arguments that the JIT can inline. Each member has a
+-- direct variant with a trailing parameter that counts the calls made so
+-- far. A variant entered at `tcDirectCallLimit` does not run: it stores its
+-- arguments and its index in a frame (Runtime.TcFrame) and returns the
+-- frame. All the calls are tail calls, so the frame reaches the entry
+-- point as the result of the chain; the loop there sees a frame, not a
+-- result, and calls the member it names again, counting from zero. The
+-- stack therefore never holds more than the limit of these calls, however
+-- long the chain runs, and every member has a single body.
 convertTcGroup : (tailRecLoopName : Name) -> TcGroup -> List Function
 convertTcGroup loop g@(MkTcGroup gindex fs) =
   let functions = sortBy (comparing index) $ values fs
-      branchesAndFunctions  = map (conAlt g) functions
-      branches = map fst branchesAndFunctions
-      tailRecOptimizedFunctions = map snd branchesAndFunctions
-   in (loopFunction :: splitTcFun gindex branches ++ tailRecOptimizedFunctions)
-        ++ map toDirectFun functions ++ map toTrampolineFun functions ++ map toFun functions
+   in (loopFunction :: splitTcFun gindex (map dispatchAlt functions))
+        ++ map toDirectFun functions ++ map toFun functions
 
   where tcFunName : Name
         tcFunName = tcFunction gindex
@@ -403,40 +350,40 @@ convertTcGroup loop g@(MkTcGroup gindex fs) =
         tcLoopName : Name
         tcLoopName = MN "$tcLoop" gindex
 
-        -- The trampoline loop is emitted PER GROUP rather than shared in the
-        -- runtime: `while (fn != 0) dispatch(frame)` becomes a `$idrisTailRec`
-        -- self-loop (lowered to a jvm goto) around a direct call to this
-        -- group's dispatcher.  A shared runtime loop calls the dispatcher
-        -- through one `Function.apply` site that sees every group in the
-        -- program — megamorphic, never inlined — and each entry allocated a
-        -- closure over the dispatcher to pass in.  `tcResult` reads slot 0,
-        -- clears the frame and returns it to the pool.
-        loopFunction : Function
-        loopFunction =
-          let frame = NmLocal EmptyFC tcArgName
-              dispatch = NmApp EmptyFC (NmRef EmptyFC tcFunName) [frame]
-              body = NmConstCase EmptyFC (tcHelperApp "tcGetFn" [frame])
-                       [MkNConstAlt (I 0) (tcHelperApp "tcResult" [frame])]
-                       (Just (NmApp EmptyFC (NmRef EmptyFC idrisTailRecName) [dispatch]))
-          in MkFunction tcLoopName emptyFC [tcArgName] body
-
         local : Name -> NamedCExp
         local = NmLocal EmptyFC
 
         -- every function in the group shares the frame, so it is sized for
-        -- the largest member (the runtime keeps at least one slot for the
-        -- result)
+        -- the largest member
         maxArity : Int
         maxArity = foldl (\acc, f => max acc (cast (length f.args))) 0 (values fs)
 
-        -- Entry into the trampoline: the fallback once a chain of direct
-        -- calls has used up its stack budget.
-        toTrampolineFun : TcFunction -> Function
-        toTrampolineFun (MkTcFunction n ix args x _) =
-          let exps  = map local args
-              frame = tcFillFrame (tcHelperApp "tcNewFrame" [tcIntLit maxArity]) ix exps
-              body  = NmApp EmptyFC (NmRef EmptyFC tcLoopName) [frame]
-           in MkFunction (tcTrampolineName gindex ix n) emptyFC args body
+        -- The loop at the entry point: `while (value is a frame) value =
+        -- dispatch(value)`, as a `$idrisTailRec` self-loop (lowered to a jvm
+        -- goto) around a direct call to this group's dispatcher. It is
+        -- emitted per group so that the call is monomorphic.
+        loopFunction : Function
+        loopFunction =
+          let value = local tcArgName
+              dispatch = NmApp EmptyFC (NmRef EmptyFC tcFunName) [value]
+              body = NmConstCase EmptyFC (tcHelperApp "tcIsFrame" [value])
+                       [MkNConstAlt (I 0) value]
+                       (Just (NmApp EmptyFC (NmRef EmptyFC idrisTailRecName) [dispatch]))
+          in MkFunction tcLoopName emptyFC [tcArgName] body
+
+        -- A branch of the dispatcher: reads the member's arguments out of
+        -- the frame and calls its direct variant, counting from zero. The
+        -- frame goes back to the pool once the arguments are read:
+        -- `tcRelease` returns the zero that the call starts counting from.
+        dispatchAlt : TcFunction -> NamedConstAlt
+        dispatchAlt (MkTcFunction n ix args _ _) =
+          let frame = local tcArgName
+              slots = zipWith (\slot, _ => slot) [0 .. cast (length args)] args
+              argName = MN "$tcArg"
+              call = NmApp EmptyFC (NmRef EmptyFC (tcDirectName gindex ix n))
+                       (map (local . argName) slots ++ [tcHelperApp "tcRelease" [frame]])
+              readArg = \slot, sc => NmLet EmptyFC (argName slot) (tcHelperApp "tcGet" [frame, tcIntLit slot]) sc
+           in MkNConstAlt (I ix) (foldr readArg call slots)
 
         depth : NamedCExp
         depth = local tcDepthArgName
@@ -463,24 +410,17 @@ convertTcGroup loop g@(MkTcGroup gindex fs) =
                 directConst (MkNConstAlt x y) = MkNConstAlt x (toDirect y)
         toDirect x = x
 
-        -- Bounded stack growth: chains of mutual tail calls are short in
-        -- practice (a self-hosting typecheck averages 2.5 calls per entry
-        -- and 99% of entries stay under 32), so the group first runs as plain
-        -- method calls with typed arguments that the JIT can inline. The
-        -- trailing parameter counts the calls made so far; a chain that
-        -- reaches `tcDirectCallLimit` continues on the trampoline, in
-        -- constant stack, however long it runs.
         toDirectFun : TcFunction -> Function
         toDirectFun (MkTcFunction n ix args x fc) =
           let withinLimit = NmOp EmptyFC (LT IntType) [depth, tcIntLit tcDirectCallLimit]
-              trampoline  = NmApp EmptyFC (NmRef EmptyFC (tcTrampolineName gindex ix n)) (map local args)
-              body        = NmConstCase EmptyFC withinLimit [MkNConstAlt (I 1) (toDirect x)] (Just trampoline)
+              unwind      = tcFillFrame (tcHelperApp "tcNewFrame" [tcIntLit maxArity]) ix (map local args)
+              body        = NmConstCase EmptyFC withinLimit [MkNConstAlt (I 1) (toDirect x)] (Just unwind)
            in MkFunction (tcDirectName gindex ix n) fc (args ++ [tcDepthArgName]) body
 
         toFun : TcFunction -> Function
         toFun (MkTcFunction n ix args x _) =
-          MkFunction n emptyFC args $
-            NmApp EmptyFC (NmRef EmptyFC (tcDirectName gindex ix n)) (map local args ++ [tcIntLit 0])
+          let start = NmApp EmptyFC (NmRef EmptyFC (tcDirectName gindex ix n)) (map local args ++ [tcIntLit 0])
+           in MkFunction n emptyFC args (NmApp EmptyFC (NmRef EmptyFC tcLoopName) [start])
 
 -- Tail recursion optimizations: Converts all groups of
 -- mutually tail recursive functions to an imperative loop.

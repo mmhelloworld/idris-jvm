@@ -761,6 +761,8 @@ runtimeClassFunctionType (NS ns (UN (Basic function))) =
     "tcGetFn" => Just $ MkInferredFunctionType IInt [inferredObjectType]
     "tcDone" => Just $ MkInferredFunctionType inferredObjectType [inferredObjectType, inferredObjectType]
     "tcResult" => Just $ MkInferredFunctionType inferredObjectType [inferredObjectType]
+    "tcIsFrame" => Just $ MkInferredFunctionType IInt [inferredObjectType]
+    "tcRelease" => Just $ MkInferredFunctionType IInt [inferredObjectType]
     _ => Nothing
 runtimeClassFunctionType _ = Nothing
 

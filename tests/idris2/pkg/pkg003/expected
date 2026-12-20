@@ -12,9 +12,12 @@ Overridable options are:
     --debug-elab-check
     --codegen <cg>
     --inc <cg>
+    --jobs <number>
     --directive <directive>
     --build-dir <dir>
     --output-dir <dir>
+    --jvm-classpath <classpath>
+    --jvm-ffi-import <classes>
 
 Packages must have an '.ipkg' extension: "malformed-package-name".
 Error: File error in non-existent-package.ipkg : File Not Found

@@ -2,10 +2,10 @@
 Main> 0 Main.foo
 Arguments [{arg:1}, {arg:2}, {arg:3}, {arg:4}]
 Compile time tree: case {arg:4} of
-  (::) {e:1} {e:2} {e:3} {e:4} => case {e:4} of
-    (::) {e:5} {e:6} {e:7} {e:8} => case {e:8} of
-      (::) {e:9} {e:10} {e:11} {e:12} => case {e:12} of
-        Nil {e:13} => 1
+  (::) {e:1} {a:1} {x:1} {e:2} => case {e:2} of
+    (::) {e:3} {a:2} {y:1} {e:4} => case {e:4} of
+      (::) {e:5} {a:3} {z:1} {e:6} => case {e:6} of
+        Nil {a:4} => 1
         _ => 2
       _ => 2
     _ => 2

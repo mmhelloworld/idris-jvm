@@ -2,14 +2,14 @@
 Main> Main.idL
 Arguments [{arg:1}, {arg:2}, {arg:3}]
 Compile time tree: case {arg:3} of
-  Nil {e:1} {e:2} => []
-  (::) {e:3} {e:4} {e:5} => {e:4} :: idL {e:5} (view {e:5})
+  Nil {a:1} {e:1} => []
+  (::) {a:2} {x:1} {xs:1} => {x:1} :: idL {xs:1} (view {xs:1})
 Erasable args: [0]
 Detaggable arg types: [2]
 Inferrable args: [0, 1]
 Compiled: \ {arg:2}, {arg:3} => case {arg:3} of
-  { Main.Nil {tag = 0} {e:2} => _builtin.NIL {tag = 0} [nil]
-  ; Main.(::) {tag = 1} {e:4} {e:5} => _builtin.CONS {tag = 1} [cons] {e:4} (Main.idL {e:5} (Main.view {e:5}))
+  { Main.Nil {tag = 0} {e:1} => _builtin.NIL {tag = 0} [nil]
+  ; Main.(::) {tag = 1} {x:1} {xs:1} => _builtin.CONS {tag = 1} [cons] {x:1} (Main.idL {xs:1} (Main.view {xs:1}))
   }
 Refers to: Main.view, Main.idL, Prelude.Basics.Nil, Prelude.Basics.(::)
 Refers to (runtime): _builtin.CONS, _builtin.NIL, Main.view, Main.idL, Main.Nil, Main.(::)

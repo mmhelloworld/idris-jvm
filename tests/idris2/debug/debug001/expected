@@ -41,11 +41,11 @@ Main> Prelude.Types.plus
 Arguments [{arg:1}, {arg:2}]
 Compile time tree: case {arg:1} of
   Z => {arg:2}
-  S {e:1} => S (plus {e:1} {arg:2})
+  S {k:1} => S (plus {k:1} {arg:2})
 Compiled: \ {arg:1}, {arg:2} => case {arg:1} of
   { 0 => {arg:2}
-  ; _ => let {e:1} = {arg:1} - 1 in
-         ({e:1} + {arg:2}) + 1
+  ; _ => let {k:1} = {arg:1} - 1 in
+         ({k:1} + {arg:2}) + 1
   }
 Refers to: Prelude.Types.plus, Prelude.Types.S
 Flags: total
@@ -65,19 +65,19 @@ Compile time tree: case {arg:1} of
   _ => case {arg:2} of
     Z => {arg:1}
     _ => case {arg:1} of
-      S {e:1} => case {arg:2} of
-        S {e:2} => minus {e:1} {e:2}
+      S {left:1} => case {arg:2} of
+        S {right:1} => minus {left:1} {right:1}
 Compiled: \ {arg:1}, {arg:2} => case {arg:1} of
   { 0 => 0
   ; _ => case {arg:2} of
            { 0 => {arg:1}
            ; _ => case {arg:1} of
                     { 0 => crash "Nat case not covered"
-                    ; _ => let {e:1} = {arg:1} - 1 in
+                    ; _ => let {left:1} = {arg:1} - 1 in
                            case {arg:2} of
                              { 0 => crash "Nat case not covered"
-                             ; _ => let {e:2} = {arg:2} - 1 in
-                                    Prelude.Types.prim__integerToNat ({e:1} - {e:2})
+                             ; _ => let {right:1} = {arg:2} - 1 in
+                                    Prelude.Types.prim__integerToNat ({left:1} - {right:1})
                              }
                     }
            }
@@ -97,13 +97,13 @@ Size change:
 Main> Prelude.Types.SnocList.filter
 Arguments [{arg:1}, {arg:2}, {arg:3}]
 Compile time tree: case {arg:3} of
-  Lin {e:1} => [<]
-  (:<) {e:2} {e:3} {e:4} => let rest = filter {arg:2} {e:3} in if {arg:2} {e:4} then rest :< {e:4} else rest
+  Lin {a:1} => [<]
+  (:<) {a:2} {xs:1} {x:1} => let rest = filter {arg:2} {xs:1} in if {arg:2} {x:1} then rest :< {x:1} else rest
 Erasable args: [0]
 Inferrable args: [0]
 Compiled: \ {arg:2}, {arg:3} => case {arg:3} of
   { _builtin.NIL {tag = 0} [nil] => _builtin.NIL {tag = 0} [nil]
-  ; _builtin.CONS {tag = 1} [cons] {e:3} {e:4} => let rest = Prelude.Types.SnocList.filter {arg:2} {e:3} incase {arg:2} {e:4} of  { 1 => _builtin.CONS {tag = 1} [cons] rest {e:4}; 0 => rest}
+  ; _builtin.CONS {tag = 1} [cons] {xs:1} {x:1} => let rest = Prelude.Types.SnocList.filter {arg:2} {xs:1} incase {arg:2} {x:1} of  { 1 => _builtin.CONS {tag = 1} [cons] rest {x:1}; 0 => rest}
   }
 Refers to: Prelude.Basics.SnocList, Prelude.Basics.Lin, Prelude.Types.SnocList.case block in filter, Prelude.Types.SnocList.filter
 Refers to (runtime): _builtin.CONS, _builtin.NIL, Prelude.Types.SnocList.filter

@@ -9,5 +9,5 @@ Issue2539:8:1--12:29
  12 |               -> e `Elem` xs
 
 Missing cases:
-    mapMaybeListSpec (Just m :: e) arg (Just e) Here
+    mapMaybeListSpec (Just m :: xs) arg (Just z) Here
 

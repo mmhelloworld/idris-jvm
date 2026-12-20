@@ -2605,7 +2605,12 @@ export
 getInitialFunctionType : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> {auto stateRef: Ref AsmState AsmState} -> Name -> NamedDef -> Core InferredFunctionType
 getInitialFunctionType idrisName (MkNmFun args expr) = do
   let arity = length args
-  let runtimeType = MkInferredFunctionType inferredObjectType (replicate arity inferredObjectType)
+  -- The direct variant of a member of a tail-call group counts its calls in
+  -- a trailing int parameter (`Compiler.TailRec`)
+  let parameterTypes = if isTcDirectName idrisName
+        then replicate (pred arity) inferredObjectType ++ [IInt]
+        else replicate arity inferredObjectType
+  let runtimeType = MkInferredFunctionType inferredObjectType parameterTypes
   maybeTermType <- TermType.getTermJvmType idrisName
   pure $ case maybeTermType of
     Just termType =>

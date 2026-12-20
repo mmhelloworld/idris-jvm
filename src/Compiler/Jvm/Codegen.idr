@@ -3543,6 +3543,16 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
                               (zip spec.parameterTypes natural.parameterTypes)
           in strict || extended)
 
+    -- Whether a signature takes a primitive where the natural one takes a
+    -- box. The trailing call counter of a direct variant is an int in every
+    -- signature, so it does not count when there is no natural signature to
+    -- compare with.
+    unboxesParameter : InferredFunctionType -> Maybe InferredFunctionType -> Bool
+    unboxesParameter spec (Just natural) =
+      any (\(specType, ownType) => isPrimitive specType && not (isPrimitive ownType))
+          (zip spec.parameterTypes natural.parameterTypes)
+    unboxesParameter spec Nothing = any isPrimitive (fromMaybe [] (init' spec.parameterTypes))
+
     processSite : PlanState -> Name -> InferredFunctionType -> Core (PlanState, Maybe Name)
     processSite ps callee fnType = do
       when (shouldDebug && (debugFunction `isInfixOf` show callee)) $ do
@@ -3582,10 +3592,13 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
                        -- Members of a tail-call group are among the largest
                        -- functions of a program (evaluators, unifiers), and
                        -- their arguments were untyped frame slots before the
-                       -- group ran on direct calls. Typed copies of them cost
-                       -- a fifth of code generation time for a self-hosting
-                       -- build and did not make the built compiler faster.
-                       else if isTcDirectName callee
+                       -- group ran on direct calls. A typed copy earns its
+                       -- place when it takes a primitive where the function
+                       -- itself takes a box. Copies that only name the classes
+                       -- of their arguments cost a fifth of code generation
+                       -- time for a self-hosting build and did not make the
+                       -- built compiler faster.
+                       else if isTcDirectName callee && not (unboxesParameter fnType mNatural)
                        then pure (ps, Nothing)
                        else
                          let sig     = mkSpecSig def callee fnType (cast $ length existing)

@@ -2437,6 +2437,149 @@ uniquifyTcContinueDef (name, fc, MkNmFun args body) =
   (name, fc, MkNmFun args (uniquifyTcContinue body))
 uniquifyTcContinueDef def = def
 
+-- Fusion of two mutually tail-recursive functions into one loop.
+--
+-- A function and the case block it scrutinises (or any other pair that only
+-- tail-call each other) form a tail-call group of two. When one of them is
+-- small, its body replaces the tail calls to it in the other; its own tail
+-- calls back then are self tail calls, which compile to a jump. The pair
+-- runs as a loop in one method, with no stack growth and no trampoline,
+-- however long it runs. The inlined function keeps its definition for any
+-- other caller; it no longer takes part in a cycle.
+namespace TailCallFusion
+  -- The size of the inlined function, and of all its copies in the host, in
+  -- expression nodes. Method size decides what the JIT inlines and compiles.
+  maxCalleeSize : Nat
+  maxCalleeSize = 150
+
+  maxInlinedSize : Nat
+  maxInlinedSize = 300
+
+  children : NamedCExp -> List NamedCExp
+  children (NmLam _ _ sc) = [sc]
+  children (NmLet _ _ value sc) = [value, sc]
+  children (NmApp _ f args) = f :: args
+  children (NmCon _ _ _ _ args) = args
+  children (NmOp _ _ args) = toList args
+  children (NmExtPrim _ _ args) = args
+  children (NmForce _ _ t) = [t]
+  children (NmDelay _ _ t) = [t]
+  children (NmConCase _ sc alts def) =
+    sc :: map (\(MkNConAlt _ _ _ _ body) => body) alts ++ toList def
+  children (NmConstCase _ sc alts def) =
+    sc :: map (\(MkNConstAlt _ body) => body) alts ++ toList def
+  children _ = []
+
+  nodeCount : NamedCExp -> Nat
+  nodeCount expr = S (foldl (\acc, child => acc + nodeCount child) 0 (children expr))
+
+  hasSelfTailCall : NamedCExp -> Bool
+  hasSelfTailCall (NmRef _ name) = name == idrisTailRecName
+  hasSelfTailCall expr = any hasSelfTailCall (children expr)
+
+  -- The tail calls an expression makes to a function, as argument counts
+  tailCallsTo : Name -> NamedCExp -> List Nat
+  tailCallsTo name (NmLet _ _ _ sc) = tailCallsTo name sc
+  tailCallsTo name (NmApp _ (NmRef _ f) args) = if f == name then [length args] else []
+  tailCallsTo name (NmConCase _ _ alts def) =
+    concatMap (\(MkNConAlt _ _ _ _ body) => tailCallsTo name body) alts ++ concatMap (tailCallsTo name) def
+  tailCallsTo name (NmConstCase _ _ alts def) =
+    concatMap (\(MkNConstAlt _ body) => tailCallsTo name body) alts ++ concatMap (tailCallsTo name) def
+  tailCallsTo _ _ = []
+
+  mapTailCalls : Monad m => (NamedCExp -> m NamedCExp) -> NamedCExp -> m NamedCExp
+  mapTailCalls f (NmLet fc x value sc) = NmLet fc x value <$> mapTailCalls f sc
+  mapTailCalls f (NmConCase fc sc alts def) =
+    pure $ NmConCase fc sc
+      !(traverse (\(MkNConAlt n ci tag args body) => MkNConAlt n ci tag args <$> mapTailCalls f body) alts)
+      !(traverse (mapTailCalls f) def)
+  mapTailCalls f (NmConstCase fc sc alts def) =
+    pure $ NmConstCase fc sc
+      !(traverse (\(MkNConstAlt c body) => MkNConstAlt c <$> mapTailCalls f body) alts)
+      !(traverse (mapTailCalls f) def)
+  mapTailCalls f expr = f expr
+
+  -- Every variable of the inlined function gets a name of its own at each
+  -- place it is inlined, so that it cannot clash with the host's variables.
+  -- A function is closed: all its local references are to its own binders.
+  renameLocals : (Name -> Name) -> NamedCExp -> NamedCExp
+  renameLocals rename = go where
+    go : NamedCExp -> NamedCExp
+    go (NmLocal fc x) = NmLocal fc (rename x)
+    go (NmLam fc x sc) = NmLam fc (rename x) (go sc)
+    go (NmLet fc x value sc) = NmLet fc (rename x) (go value) (go sc)
+    go (NmApp fc f args) = NmApp fc (go f) (go <$> args)
+    go (NmCon fc n ci tag args) = NmCon fc n ci tag (go <$> args)
+    go (NmOp fc op args) = NmOp fc op (map go args)
+    go (NmExtPrim fc n args) = NmExtPrim fc n (go <$> args)
+    go (NmForce fc reason t) = NmForce fc reason (go t)
+    go (NmDelay fc reason t) = NmDelay fc reason (go t)
+    go (NmConCase fc sc alts def) =
+      NmConCase fc (go sc)
+        ((\(MkNConAlt n ci tag args body) => MkNConAlt n ci tag (rename <$> args) (go body)) <$> alts)
+        (go <$> def)
+    go (NmConstCase fc sc alts def) =
+      NmConstCase fc (go sc) ((\(MkNConstAlt c body) => MkNConstAlt c (go body)) <$> alts) (go <$> def)
+    go expr = expr
+
+  inlinedName : (site : Int) -> Name -> Name
+  inlinedName site name =
+    if name == extractedMethodArgumentName
+      then name -- the backend recognises this parameter by name
+      else UN $ Basic ("$fused" ++ show site ++ "$" ++ jvmSimpleName name)
+
+  fuse : (host : TcFunction) -> (callee : TcFunction) -> NamedCExp
+  fuse host callee = evalState 0 (mapTailCalls inlineCall host.exp) where
+    backToHost : NamedCExp -> Identity NamedCExp
+    backToHost expr@(NmApp fc (NmRef nameFc f) args) =
+      pure $ if f == host.name then NmApp fc (NmRef nameFc idrisTailRecName) args else expr
+    backToHost expr = pure expr
+
+    inlineCall : NamedCExp -> State Int NamedCExp
+    inlineCall expr@(NmApp fc (NmRef _ f) args) =
+      if f /= callee.name then pure expr else do
+        site <- get
+        put (site + 1)
+        let rename = inlinedName site
+        let body = runIdentity $ mapTailCalls backToHost (renameLocals rename callee.exp)
+        pure $ foldr (\(param, arg), sc => NmLet fc (rename param) arg sc) body (zip callee.args args)
+    inlineCall expr = pure expr
+
+  canFuse : (host : TcFunction) -> (callee : TcFunction) -> Bool
+  canFuse host callee =
+    let calls = tailCallsTo callee.name host.exp
+        calleeSize = nodeCount callee.exp
+    in not (hasSelfTailCall callee.exp)
+         && calleeSize <= maxCalleeSize
+         && length calls * calleeSize <= maxInlinedSize
+         && all (== length callee.args) calls
+         && all (== length host.args) (tailCallsTo host.name callee.exp)
+
+  fusePair : TcGroup -> Maybe (Name, NamedCExp)
+  fusePair group = case values group.functions of
+    [first, second] =>
+      let (smaller, larger) = if the Nat (nodeCount first.exp) <= nodeCount second.exp then (first, second) else (second, first)
+      in if canFuse larger smaller then Just (larger.name, fuse larger smaller)
+         else if canFuse smaller larger then Just (smaller.name, fuse smaller larger)
+         else Nothing
+    _ => Nothing
+
+  export
+  fuseTailCallPairs : List (Name, FC, NamedDef) -> List (Name, FC, NamedDef)
+  fuseTailCallPairs defs =
+    let functions = mapMaybe function defs
+        fused = SortedMap.fromList $ mapMaybe fusePair (tailCallGroups functions)
+    in if null fused then defs else map (replaceBody fused) defs
+    where
+      function : (Name, FC, NamedDef) -> Maybe (Name, FC, List Name, NamedCExp)
+      function (name, fc, MkNmFun args body) = Just (name, fc, args, body)
+      function _ = Nothing
+
+      replaceBody : SortedMap Name NamedCExp -> (Name, FC, NamedDef) -> (Name, FC, NamedDef)
+      replaceBody fused def@(name, fc, MkNmFun args _) =
+        maybe def (\body => (name, fc, MkNmFun args body)) (lookup name fused)
+      replaceBody _ def = def
+
 export
 optimize : String -> LazyList (Name, FC, NamedDef) -> LazyList (Name, FC, NamedDef)
 optimize programName allDefs =
@@ -2445,7 +2588,8 @@ optimize programName allDefs =
       callbackLambdas = buildCallbackLambdaMap allDefs
       inlinedDefs = inlineCallbackLambdasDef callbackLambdas <$> allDefs
       tailRecOptimizedDefs = concatMap (Lazy.fromList . optimizeTailRecursion programName) inlinedDefs
-      tailCallOptimizedDefs = TailRec.functions tailRecLoopFunctionName $ toList tailRecOptimizedDefs
+      tailCallOptimizedDefs = TailRec.functions tailRecLoopFunctionName $
+        fuseTailCallPairs (toList tailRecOptimizedDefs)
   in uniquifyDefSiteFcs . uniquifyTcContinueDef . toNameFcDef <$> fromList tailCallOptimizedDefs
 
 getArity : InferredFunctionType -> Nat

@@ -82,12 +82,7 @@ getChar h = do
        exitWith (ExitFailure 1)
      else do
        Right chr <- fGetChar h
-           | Left err => do -- Where the end of the file is only known after
-                            -- reading past it, as on the JVM, it shows up here
-                            atEnd <- fEOF h
-                            putStrLn $ if atEnd
-                              then "Alas the file is done, aborting"
-                              else "Failed to read a character"
+           | Left err => do putStrLn "Failed to read a character"
                             exitWith (ExitFailure 1)
        pure chr
 

@@ -279,13 +279,8 @@ public final class ChannelIo implements ReadableByteChannel, WritableByteChannel
 
     @Override
     public char readChar() {
-        return (char) withExceptionHandling(() -> {
-            char c = byteBufferIo.getChar();
-            if (c == (char) -1) {
-                throw new EOFException();
-            }
-            return c;
-        }, -1);
+        // As with C's fgetc, the end of the file is not an error: it is reported by isEof
+        return (char) withExceptionHandling(() -> byteBufferIo.getChar(), -1);
     }
 
     @Override

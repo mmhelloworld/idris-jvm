@@ -3,7 +3,7 @@ package io.github.mmhelloworld.idrisjvm.assembler;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 
-public class IdrisClassWriter extends ClassWriter {
+public final class IdrisClassWriter extends ClassWriter {
     private static final String IDRIS_CONSTRUCTOR_CLASS =
         "io/github/mmhelloworld/idrisjvm/runtime/IdrisConstructor";
 

@@ -205,7 +205,7 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
 - The execution samples of JFR miss interface dispatch stubs and more. For the
   whole picture on macOS, run `sample <pid>` on the JVM and map the addresses
   with `jcmd <pid> Compiler.codelist`.
-- Every `case` gets the constructor id with an interface call, which is slow
+- Every `case` gets the constructor ID with an interface call, which is slow
   where many classes are seen. Classes for Java 26 or later read it from a
   field of a common superclass instead (`IdrisConstructor`): typechecking is
   14% faster, a full build with 4 workers 8%. That is NOT safe before Java 26:

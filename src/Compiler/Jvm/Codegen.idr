@@ -3470,8 +3470,13 @@ record StepEffects where
 emptyEffects : StepEffects
 emptyEffects = MkStepEffects [] [] []
 
-mergeEffects : StepEffects -> StepEffects -> StepEffects
-mergeEffects (MkStepEffects a b c) (MkStepEffects x y z) = MkStepEffects (a ++ x) (b ++ y) (c ++ z)
+-- What the steps of a plan round so far have left out of date, see
+-- `stepDirty` in `buildSpecialisationPlan`
+record RoundDirty where
+  constructor MkRoundDirty
+  fromPlan : SortedSet Name
+  fromTypes : SortedSet Name
+  planGrew : Bool
 
 -- Walk the call tree in post-order from main, iterating to a fixed point, to
 -- build a plan of functions that benefit from a primitive-typed specialisation.
@@ -4194,13 +4199,6 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
           pure (psN, MkStepEffects keys cons (if anyTypeChanged then [name] else []))
         _ => pure (ps2, MkStepEffects newKeys1 newCons1 (if naturalTypeChanged then [name] else []))
 
-    scan : PlanState -> List Name -> Core (PlanState, StepEffects)
-    scan ps [] = pure (ps, emptyEffects)
-    scan ps (name :: names) = do
-      (ps',  eff)  <- step ps name
-      (ps'', eff') <- scan ps' names
-      pure (ps'', mergeEffects eff eff')
-
     -- The next round's dirty set, from what this round changed:
     --  * a callee gained a function spec → the callee itself (its new spec
     --    body must be inferred and drained) and everything referencing it
@@ -4216,23 +4214,47 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
     --    original algorithm, which likewise stopped propagating type
     --    ripples once a full pass added no plan entries.  Dropping the
     --    gate would risk non-termination if re-inference oscillates.
-    nextDirty : SortedMap Name (SortedSet Name) -> PlanState -> StepEffects -> SortedSet Name
-    nextDirty revDeps ps (MkStepEffects specKeys conEntries typeChanged) =
-      let planGrew = not (null specKeys && null conEntries)
-          fromSpecs = unionAll (map (\c => SortedSet.insert c (revDepsOf revDeps c)) specKeys)
-          fromCons  = unionAll (map conDirty conEntries)
-          fromTypes = if planGrew
-                        then unionAll (map (revDepsOf revDeps) typeChanged)
-                        else SortedSet.empty
-      in SortedSet.union fromSpecs (SortedSet.union fromCons fromTypes)
+    --
+    -- A function that this round steps after the change has already been
+    -- inferred with it: the plan is threaded through the steps of a round
+    -- and function types are read from the shared function map.  Functions
+    -- are stepped callees first, so in the first round, which steps every
+    -- function, a change mostly concerns functions still to come.  Only
+    -- those stepped before the change, the function that made it, and those
+    -- not stepped in this round missed it.
+    stepDirty : SortedMap Name (SortedSet Name) -> (positions : SortedMap Name Nat)
+             -> (stepping : SortedSet Name) -> PlanState -> Name -> StepEffects -> RoundDirty -> RoundDirty
+    stepDirty revDeps positions stepping ps name (MkStepEffects specKeys conEntries typeChanged) acc =
+      let fromPlan  = foldl (\set, c => add (add1 set c) (revDepsOf revDeps c)) acc.fromPlan specKeys
+          fromPlan' = foldl (\set, entry => conDirty set entry) fromPlan conEntries
+          fromTypes = foldl (\set, t => add set (revDepsOf revDeps t)) acc.fromTypes typeChanged
+      in MkRoundDirty fromPlan' fromTypes (acc.planGrew || not (null specKeys && null conEntries))
       where
-        conDirty : (Name, String) -> SortedSet Name
-        conDirty (k, tconCls) =
-          SortedSet.union (revDepsOf revDeps k) $
-            if tconCls == "" then SortedSet.empty
-            else unionAll (map (revDepsOf revDeps)
-                   (Prelude.toList (fromMaybe SortedSet.empty
-                     (SortedMap.lookup tconCls ps.familyMembers))))
+        here : Nat
+        here = fromMaybe Z (SortedMap.lookup name positions)
+
+        missed : Name -> Bool
+        missed n = not (SortedSet.contains n stepping) || maybe True (<= here) (SortedMap.lookup n positions)
+
+        add1 : SortedSet Name -> Name -> SortedSet Name
+        add1 set n = if missed n then SortedSet.insert n set else set
+
+        add : SortedSet Name -> SortedSet Name -> SortedSet Name
+        add set candidates = foldl add1 set (Prelude.toList candidates)
+
+        conDirty : SortedSet Name -> (Name, String) -> SortedSet Name
+        conDirty set (k, tconCls) =
+          let set' = add set (revDepsOf revDeps k)
+          in if tconCls == "" then set'
+             else foldl (\acc, member => add acc (revDepsOf revDeps member)) set'
+                    (Prelude.toList (fromMaybe SortedSet.empty (SortedMap.lookup tconCls ps.familyMembers)))
+
+    scan : SortedMap Name (SortedSet Name) -> (positions : SortedMap Name Nat) -> (stepping : SortedSet Name)
+        -> PlanState -> RoundDirty -> List Name -> Core (PlanState, RoundDirty)
+    scan _ _ _ ps dirty [] = pure (ps, dirty)
+    scan revDeps positions stepping ps dirty (name :: names) = do
+      (ps', effects) <- step ps name
+      scan revDeps positions stepping ps' (stepDirty revDeps positions stepping ps' name effects dirty) names
 
     -- Worklist fixpoint: round 1 steps every reachable function (identical
     -- to the original algorithm's first pass); subsequent rounds re-step
@@ -4240,18 +4262,22 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
     -- re-inferring the whole program until a full pass reports no change.
     -- Names are always processed in `reachable` (post-order) order for
     -- deterministic spec numbering.
-    iterate' : SortedMap Name (SortedSet Name) -> SortedSet Name -> PlanState -> Core PlanState
-    iterate' revDeps dirty ps =
+    iterate' : SortedMap Name (SortedSet Name) -> (positions : SortedMap Name Nat)
+            -> SortedSet Name -> PlanState -> Core PlanState
+    iterate' revDeps positions dirty ps =
       case Prelude.toList dirty of
         [] => pure ps
         _ => do
           let names = filter (\n => SortedSet.contains n dirty) reachable
-          (ps', effects) <- logTime 3 ("JVM: Plan round, " ++ show (length names) ++ " functions") $ scan ps names
-          iterate' revDeps (nextDirty revDeps ps' effects) ps'
+          (ps', MkRoundDirty fromPlan fromTypes planGrew) <-
+            logTime 3 ("JVM: Plan round, " ++ show (length names) ++ " functions") $
+              scan revDeps positions dirty ps (MkRoundDirty SortedSet.empty SortedSet.empty False) names
+          iterate' revDeps positions (if planGrew then SortedSet.union fromPlan fromTypes else fromPlan) ps'
 
     iterate : Core Plans
     iterate = do
-      ps <- iterate' revDeps (SortedSet.fromList reachable) emptyPlanState
+      let positions = SortedMap.fromList (zip reachable [0 .. length reachable])
+      ps <- iterate' revDeps positions (SortedSet.fromList reachable) emptyPlanState
       pure (ps.funPlan, ps.conPlan)
 
 -- Aggregate every construction site observed across the natural and

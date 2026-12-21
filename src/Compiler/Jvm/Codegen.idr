@@ -2099,6 +2099,7 @@ parameters {auto c : Ref Ctxt Defs} {auto s : Ref Syn SyntaxInfo} {auto stateRef
                   | _ => asmCrash "Not a reference type for Idris constructor \{show name}"
             conPlan <- getConSpecialisationPlan
             natLive <- getNaturalConsLive
+            declaredSlots <- getDeclaredConSlots
             let entries = fromMaybe [] $ SortedMap.lookup name conPlan
             -- Pick a spec class for the discriminant when one is statically provable:
             --   (a) variable type is already an IRef of a spec class for this Name; or
@@ -2165,15 +2166,39 @@ parameters {auto c : Ref Ctxt Defs} {auto s : Ref Syn SyntaxInfo} {auto stateRef
               (Nothing, Just (ifaceName, sc)) =>
                 bindArg InvokeInterface True True ifaceName (IRef ifaceName Interface [])
                   (Just sc.fieldTypes) idrisObjectVariableType variableTypes 0 args
-              (Nothing, Nothing) =>
-                bindArg InvokeVirtual False False naturalClassName naturalType Nothing
-                  idrisObjectVariableType variableTypes 0 args
+              -- Mirrors `mGuarded` of `inferConCaseExpr`
+              (Nothing, Nothing) => case (entries, guardedConSlots declaredSlots name entries) of
+                ([sc], Just slots) =>
+                  bindGuardedArg sc naturalClassName naturalType idrisObjectVariableType variableTypes 0
+                    (zip args slots)
+                _ => bindArg InvokeVirtual False False naturalClassName naturalType Nothing
+                       idrisObjectVariableType variableTypes 0 args
             assembleExpr True returnType expr
         where
-
           bindArg : InvocationType -> (isInterfaceCall : Bool) -> Bool -> String -> InferredType
                  -> Maybe (List InferredType)
                  -> InferredType -> Map Int InferredType -> Int -> List Name -> Core ()
+
+          -- Binds the primitive fields through the guarded readers of the
+          -- constructor's only specialised class and the others as untyped
+          -- properties
+          bindGuardedArg : SpecialisedConstructor -> String -> InferredType -> InferredType -> Map Int InferredType
+                        -> Int -> List (Name, InferredType) -> Core ()
+          bindGuardedArg _ _ _ _ _ _ [] = pure ()
+          bindGuardedArg sc naturalClassName naturalType idrisObjectVariableType variableTypes index ((var, slotTy) :: vars) = do
+              let variableName = jvmSimpleName var
+              if isPrimitive slotTy
+                then when (used variableName expr) $ do
+                  loadVar variableTypes idrisObjectVariableType inferredObjectType idrisObjectVariableIndex
+                  invokeMethod InvokeStatic sc.specClassName (specConGuardedReaderName slotTy index)
+                    ("(Ljava/lang/Object;)" ++ getJvmTypeDescriptor slotTy) False
+                  variableIndex <- getVariableIndex variableName
+                  storeVar slotTy slotTy variableIndex
+                  markVariableLive variableName
+                else bindArg InvokeVirtual False False naturalClassName naturalType Nothing
+                       idrisObjectVariableType variableTypes index [var]
+              bindGuardedArg sc naturalClassName naturalType idrisObjectVariableType variableTypes (index + 1) vars
+
           bindArg _ _ _ _ _ _ _ _ _ [] = pure ()
           bindArg invocationType isInterfaceCall forceCast constructorClassName constructorType mSlotTypes idrisObjectVariableType variableTypes index (var :: vars) = do
               let variableName = jvmSimpleName var

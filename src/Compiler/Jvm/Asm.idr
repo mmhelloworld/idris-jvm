@@ -1052,6 +1052,13 @@ specConAccessorName IFloat  i = "getFloat"  ++ show i
 specConAccessorName IDouble i = "getDouble" ++ show i
 specConAccessorName _       i = "getRef"    ++ show i
 
+-- The static reader of a primitive slot of a specialised constructor class
+-- that also accepts any other carrier of the constructor, see
+-- `Assembler.createIdrisConstructorClassTyped`
+export
+specConGuardedReaderName : InferredType -> Int -> String
+specConGuardedReaderName slotTy index = "$" ++ specConAccessorName slotTy index
+
 -- Inverse of specConDescriptorChar over the letters it can emit; "L"
 -- decodes to Object (callback signatures are ref-normalized, like
 -- constructor-spec paramTypes).
@@ -2781,6 +2788,28 @@ getDeclaredConSlots = declaredConSlots <$> getState
 export
 setDeclaredConSlots : {auto stateRef: Ref AsmState AsmState} -> SortedMap Name (List InferredType) -> Core ()
 setDeclaredConSlots slots = updateState $ { declaredConSlots := slots }
+
+-- The fields of a constructor that a pattern match may read through the
+-- guarded readers of the constructor's only specialised class: those that
+-- the class stores as the primitive the declaration gives them.  A field
+-- that is a primitive only at the sites the plan has seen (the `a` of
+-- `Right a`) holds other values in the untyped class.  One entry per field,
+-- `Object` for a field to read as an untyped property; `Nothing` when there
+-- is no field to read so.
+export
+guardedConSlots : (declared : SortedMap Name (List InferredType)) -> Name -> List SpecialisedConstructor
+               -> Maybe (List InferredType)
+guardedConSlots declared name [sc] =
+    let declaredSlots = fromMaybe [] (SortedMap.lookup name declared)
+        slots = zipWith guarded sc.fieldTypes declaredSlots
+    in if length declaredSlots == length sc.fieldTypes && any isPrimitive slots
+         then Just slots
+         else Nothing
+  where
+    guarded : InferredType -> InferredType -> InferredType
+    guarded field declaredSlot =
+      if isPrimitive declaredSlot && field == declaredSlot then field else inferredObjectType
+guardedConSlots _ _ _ = Nothing
 
 getAndUpdateFunction : {auto stateRef: Ref AsmState AsmState} -> (Function -> Function) -> Core Function
 getAndUpdateFunction f = do

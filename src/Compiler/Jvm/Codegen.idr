@@ -3258,11 +3258,12 @@ assembleNameFcStateRefs : {auto c : Ref Ctxt Defs}
                         -> SortedSet Name
                         -> SortedMap String (List String)
                         -> (liveFns : SortedSet Name)
+                        -> (inferred : SortedSet Name)
                         -> (narrowableClasses : SortedSet String)
                         -> SortedMap String NamedDef
                         -> LazyList (Name, FC, Ref AsmState AsmState) -> Core ()
-assembleNameFcStateRefs _ _ _ _ _ _ _ [] = pure ()
-assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses defs ((name, fc, stateRef) :: rest) = do
+assembleNameFcStateRefs _ _ _ _ _ _ _ _ [] = pure ()
+assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns inferred narrowableClasses defs ((name, fc, stateRef) :: rest) = do
   setSpecialisationPlan {stateRef} plan
   setConSpecialisationPlan {stateRef} conPlan narrowableClasses
   setNaturalConsLive {stateRef} natLive
@@ -3278,9 +3279,19 @@ assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses
   --
   -- Mirror assembleSpec for the natural method: re-run inferFunctionType +
   -- inferDef so the body is rewritten with the FINAL plan right before it's
-  -- lowered to bytecode.
+  -- lowered to bytecode.  The functions in `inferred` were last inferred by
+  -- the liveness pass with that plan and the final set of live natural
+  -- constructors: their state only lacks the merge of scope variables that
+  -- inference for types leaves out.
   when (SortedSet.contains name liveFns) $ do
     case SortedMap.lookup (jvmSimpleName name) defs of
+      Just def@(MkNmFun _ _) =>
+        if SortedSet.contains name inferred
+          then updateScopeVariableTypes {stateRef}
+          else do
+            initialFunctionType <- inferredFunctionType <$> getCurrentFunction {stateRef}
+            inferFunctionType {stateRef} (Just initialFunctionType) def
+            inferDef {stateRef}
       Just def => do
         initialFunctionType <- inferredFunctionType <$> getCurrentFunction {stateRef}
         inferFunctionType {stateRef} (Just initialFunctionType) def
@@ -3291,7 +3302,7 @@ assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses
   traverse_ (\sp => when (SortedSet.contains sp.name liveFns) $
                       assembleSpec plan conPlan natLive natIfaces cbSigs narrowableClasses sp)
             (fromMaybe [] $ SortedMap.lookup name plan)
-  assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses defs rest
+  assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns inferred narrowableClasses defs rest
 
 getNamedDefsByName : String -> LazyList (Name, FC, Ref AsmState AsmState) -> Core (SortedMap String NamedDef)
 getNamedDefsByName programName nameFcStateRefs = go SortedMap.empty nameFcStateRefs where
@@ -4235,7 +4246,7 @@ computeNaturalConsLive : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInf
                      -> ConSpecialisationPlan
                      -> (revDeps : SortedMap Name (SortedSet Name))
                      -> List Name -> (roots : SortedSet Name)
-                     -> Core (SortedSet Name, SortedSet Name)
+                     -> Core (SortedSet Name, SortedSet Name, Bool)
 computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- `loop` grows the live FUNCTION set incrementally and returns it
     -- (alongside `natLive`) — the converged reachability closure over the
@@ -4407,17 +4418,19 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- runtime (seen on `checkBindVar$idrisjvm$extr1` in a stage-2 build).
     -- So re-drain the live functions whose last drain is out of date until
     -- there are none: every live function was then last drained with exactly
-    -- the state final assembly uses.  The budget bounds the work; on
-    -- exhausting it, keep the UNION of the live sets — a superset only emits
-    -- an extra natural method, never drops a called one.
+    -- the state final assembly uses, which the result reports as `True` so
+    -- that assembly can use those inferences instead of repeating them.  The
+    -- budget bounds the work; on exhausting it, keep the UNION of the live
+    -- sets — a superset only emits an extra natural method, never drops a
+    -- called one.
     verify : Nat -> (narrowables : SortedSet String) -> SortedMap Name (SortedSet Name)
           -> (stale : SortedSet Name) -> SortedSet Name
           -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
-          -> SortedSet Name -> Core (SortedSet Name, SortedSet Name)
-    verify Z _ _ _ current _ _ liveFns = pure (current, liveFns)
+          -> SortedSet Name -> Core (SortedSet Name, SortedSet Name, Bool)
+    verify Z _ _ _ current _ _ liveFns = pure (current, liveFns, False)
     verify (S k) narrowables revDeps stale current consByFn refsByFn liveFns =
       case filter (\n => SortedSet.contains n stale && isLiveNode liveFns n) reachable of
-        [] => pure (current, liveFns)
+        [] => pure (current, liveFns, True)
         names => do
           (nodes, typeChanged) <- logTime 3 ("JVM: Verification round, " ++ show (length names) ++ " functions") $
                                     onePass narrowables current names
@@ -4433,7 +4446,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
           let stale' = SortedSet.union (staleAfter revDeps stale names typeChanged)
                                        (unionAll (map (revDepsOf revDeps) delta))
           if k == Z
-            then pure (merged, SortedSet.union liveFns liveFns')
+            then pure (merged, SortedSet.union liveFns liveFns', False)
             else verify k narrowables revDeps stale' merged consByFn' refsByFn' liveFns'
 
     -- Worklist fixpoint with PERSISTENT per-node state, processed
@@ -4457,7 +4470,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     loop : (narrowables : SortedSet String)
         -> SortedMap Name (SortedSet Name) -> (dirty : SortedSet Name) -> (stale : SortedSet Name)
         -> SortedSet Name -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
-        -> SortedSet Name -> Core (SortedSet Name, SortedSet Name)
+        -> SortedSet Name -> Core (SortedSet Name, SortedSet Name, Bool)
     loop narrowables revDeps dirty stale current consByFn refsByFn liveFns =
       case Prelude.toList dirty of
         [] =>
@@ -4662,7 +4675,7 @@ compileToJvmBytecode outputDirectory outputFile term = do
     let revDeps = buildReverseDeps namedDefsByName reachable
     (plan, conPlan) <- logTime 2 "JVM: Specialisation plan" $
       buildSpecialisationPlan programName namedDefsByName stateRefsMap revDeps reachable
-    (natLive, liveFns) <- logTime 2 "JVM: Live functions and constructors" $
+    (natLive, liveFns, verified) <- logTime 2 "JVM: Live functions and constructors" $
       computeNaturalConsLive namedDefsByName stateRefsMap plan conPlan revDeps reachable (SortedSet.fromList rootNames)
     natIfaces <- logTime 2 "JVM: Family interfaces" $
       computeNaturalToTConIfaces programName conPlan namedDefsByName stateRefsMap plan reachable
@@ -4672,7 +4685,8 @@ compileToJvmBytecode outputDirectory outputFile term = do
     let reachableNameFcStateRefs = filter (\(n, _, _) => SortedSet.contains n reachableSet) nameFcStateRefs
     let narrowableClasses = conPlanNarrowableClassesOf conPlan
     logTime 2 "JVM: Assemble functions" $
-      assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns narrowableClasses namedDefsByName reachableNameFcStateRefs
+      assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns (if verified then reachableSet else SortedSet.empty)
+        narrowableClasses namedDefsByName reachableNameFcStateRefs
     logTime 2 "JVM: Write classes" $ coreLift $ do
         exportDefs $ mapMaybe (getExport noMangleMap . fst) allDefs
         mainAsmState <- AsmState.fromIdrisName mainFunctionName

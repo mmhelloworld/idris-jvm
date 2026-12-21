@@ -3383,6 +3383,56 @@ buildReverseDeps defs reachable = go SortedMap.empty reachable where
     Nothing => go acc rest
     Just def => go (foldl (addDep fn) acc (Prelude.toList (bodyRefNames def))) rest
 
+mutual
+  -- The single-constructor data types (`RECORD`/`UNIT`) whose constructor a
+  -- body pattern matches on
+  matchedRecords : SortedSet Name -> NamedCExp -> SortedSet Name
+  matchedRecords acc (NmLam _ _ sc) = matchedRecords acc sc
+  matchedRecords acc (NmLet _ _ val sc) = matchedRecords (matchedRecords acc val) sc
+  matchedRecords acc (NmApp _ f args) = matchedRecordsList (matchedRecords acc f) args
+  matchedRecords acc (NmCon _ _ _ _ args) = matchedRecordsList acc args
+  matchedRecords acc (NmOp _ _ args) = matchedRecordsList acc (toList args)
+  matchedRecords acc (NmExtPrim _ _ args) = matchedRecordsList acc args
+  matchedRecords acc (NmForce _ _ t) = matchedRecords acc t
+  matchedRecords acc (NmDelay _ _ t) = matchedRecords acc t
+  matchedRecords acc (NmConCase _ sc alts def) =
+    matchedRecordsConAlts (maybe (matchedRecords acc sc) (matchedRecords (matchedRecords acc sc)) def) alts
+  matchedRecords acc (NmConstCase _ sc alts def) =
+    matchedRecordsConstAlts (maybe (matchedRecords acc sc) (matchedRecords (matchedRecords acc sc)) def) alts
+  matchedRecords acc _ = acc
+
+  matchedRecordsList : SortedSet Name -> List NamedCExp -> SortedSet Name
+  matchedRecordsList acc [] = acc
+  matchedRecordsList acc (e :: es) = matchedRecordsList (matchedRecords acc e) es
+
+  matchedRecordsConAlts : SortedSet Name -> List NamedConAlt -> SortedSet Name
+  matchedRecordsConAlts acc [] = acc
+  matchedRecordsConAlts acc (MkNConAlt n RECORD _ _ sc :: alts) =
+    matchedRecordsConAlts (matchedRecords (SortedSet.insert n acc) sc) alts
+  matchedRecordsConAlts acc (MkNConAlt n UNIT _ _ sc :: alts) =
+    matchedRecordsConAlts (matchedRecords (SortedSet.insert n acc) sc) alts
+  matchedRecordsConAlts acc (MkNConAlt _ _ _ _ sc :: alts) =
+    matchedRecordsConAlts (matchedRecords acc sc) alts
+
+  matchedRecordsConstAlts : SortedSet Name -> List NamedConstAlt -> SortedSet Name
+  matchedRecordsConstAlts acc [] = acc
+  matchedRecordsConstAlts acc (MkNConstAlt _ sc :: alts) = matchedRecordsConstAlts (matchedRecords acc sc) alts
+
+-- For each constructor of a single-constructor data type, the reachable
+-- functions whose body pattern matches on it
+buildRecordMatchers : SortedMap String NamedDef -> List Name -> SortedMap Name (SortedSet Name)
+buildRecordMatchers defs reachable = go SortedMap.empty reachable where
+  addDep : Name -> SortedMap Name (SortedSet Name) -> Name -> SortedMap Name (SortedSet Name)
+  addDep fn acc dep =
+    SortedMap.insert dep (SortedSet.insert fn (fromMaybe SortedSet.empty (SortedMap.lookup dep acc))) acc
+
+  go : SortedMap Name (SortedSet Name) -> List Name -> SortedMap Name (SortedSet Name)
+  go acc [] = acc
+  go acc (fn :: rest) = case SortedMap.lookup (jvmSimpleName fn) defs of
+    Just (MkNmFun _ body) => go (foldl (addDep fn) acc (Prelude.toList (matchedRecords SortedSet.empty body))) rest
+    Just (MkNmError body) => go (foldl (addDep fn) acc (Prelude.toList (matchedRecords SortedSet.empty body))) rest
+    _ => go acc rest
+
 revDepsOf : SortedMap Name (SortedSet Name) -> Name -> SortedSet Name
 revDepsOf revDeps n = fromMaybe SortedSet.empty (SortedMap.lookup n revDeps)
 
@@ -4257,7 +4307,8 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- where-block nullary bindings are lambda-lifted and would recompute
     -- per reference.
     let narrowables = conPlanNarrowableClassesOf conPlan
-    in loop narrowables reverseDeps (SortedSet.fromList reachable)
+        matchers = buildRecordMatchers defs reachable
+    in loop matchers narrowables reverseDeps (SortedSet.fromList reachable)
          SortedSet.empty SortedSet.empty SortedMap.empty SortedMap.empty roots
   where
     slotMatch : InferredType -> InferredType -> Bool
@@ -4405,6 +4456,19 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
           fromTypes = unionAll (map (revDepsOf revDeps) typeChanged)
       in SortedSet.union remaining (SortedSet.union fromTypes (SortedSet.fromList typeChanged))
 
+    -- Inference asks whether a constructor is natural-live in one place: to
+    -- type the fields that a pattern match binds from the only specialised
+    -- class of a single-constructor data type (`inferConCaseExpr`).  So when
+    -- constructors turn natural-live, only the functions that match on one
+    -- of them with exactly one entry in the plan can infer differently.
+    dirtiedByLive : SortedMap Name (SortedSet Name) -> List Name -> SortedSet Name
+    dirtiedByLive matchers cons = unionAll (map (revDepsOf matchers) (filter hasOneEntry cons))
+      where
+        hasOneEntry : Name -> Bool
+        hasOneEntry con = case SortedMap.lookup con conPlan of
+          Just [_] => True
+          _ => False
+
     verificationBudget : Nat
     verificationBudget = 16
 
@@ -4423,12 +4487,13 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- budget bounds the work; on exhausting it, keep the UNION of the live
     -- sets — a superset only emits an extra natural method, never drops a
     -- called one.
-    verify : Nat -> (narrowables : SortedSet String) -> SortedMap Name (SortedSet Name)
+    verify : Nat -> (matchers : SortedMap Name (SortedSet Name))
+          -> (narrowables : SortedSet String) -> SortedMap Name (SortedSet Name)
           -> (stale : SortedSet Name) -> SortedSet Name
           -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
           -> SortedSet Name -> Core (SortedSet Name, SortedSet Name, Bool)
-    verify Z _ _ _ current _ _ liveFns = pure (current, liveFns, False)
-    verify (S k) narrowables revDeps stale current consByFn refsByFn liveFns =
+    verify Z _ _ _ _ current _ _ liveFns = pure (current, liveFns, False)
+    verify (S k) matchers narrowables revDeps stale current consByFn refsByFn liveFns =
       case filter (\n => SortedSet.contains n stale && isLiveNode liveFns n) reachable of
         [] => pure (current, liveFns, True)
         names => do
@@ -4444,15 +4509,15 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
           let delta = filter (\n => not (SortedSet.contains n current)) (Prelude.toList contribution)
           let merged = SortedSet.union current contribution
           let stale' = SortedSet.union (staleAfter revDeps stale names typeChanged)
-                                       (unionAll (map (revDepsOf revDeps) delta))
+                                       (dirtiedByLive matchers delta)
           if k == Z
             then pure (merged, SortedSet.union liveFns liveFns', False)
-            else verify k narrowables revDeps stale' merged consByFn' refsByFn' liveFns'
+            else verify k matchers narrowables revDeps stale' merged consByFn' refsByFn' liveFns'
 
     -- Worklist fixpoint with PERSISTENT per-node state, processed
-    -- INCREMENTALLY.  Draining re-runs only dirty functions: (a) one whose
-    -- referenced constructor became natural-live (its `inferConCaseExpr`
-    -- narrowing gate flips off), or (b) one referencing a function whose
+    -- INCREMENTALLY.  Draining re-runs only dirty functions: (a) one that
+    -- matches on a constructor that became natural-live (its
+    -- `inferConCaseExpr` narrowing gate flips off, see `dirtiedByLive`), or (b) one referencing a function whose
     -- inferred type changed.  `consByFn`/`refsByFn` accumulate the full
     -- graph; `liveFns` (the reachability closure from the roots) and the
     -- natural-live set are grown incrementally rather than recomputed each
@@ -4467,17 +4532,18 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- so a typed read implies no live function builds the natural class.
     -- (The full-graph rescan this replaced made `naturalConsLive` ~50% of
     -- the build.)
-    loop : (narrowables : SortedSet String)
+    loop : (matchers : SortedMap Name (SortedSet Name))
+        -> (narrowables : SortedSet String)
         -> SortedMap Name (SortedSet Name) -> (dirty : SortedSet Name) -> (stale : SortedSet Name)
         -> SortedSet Name -> SortedMap Name (SortedSet Name) -> SortedMap Name (SortedSet Name)
         -> SortedSet Name -> Core (SortedSet Name, SortedSet Name, Bool)
-    loop narrowables revDeps dirty stale current consByFn refsByFn liveFns =
+    loop matchers narrowables revDeps dirty stale current consByFn refsByFn liveFns =
       case Prelude.toList dirty of
         [] =>
           -- `liveFns` only ever grew; leave out what the final rewriting no
           -- longer reaches
           let reachedFns = growReachable roots refsByFn (Prelude.toList roots)
-          in verify verificationBudget narrowables revDeps stale current consByFn refsByFn reachedFns
+          in verify verificationBudget matchers narrowables revDeps stale current consByFn refsByFn reachedFns
         _ => do
           let names = filter (\n => SortedSet.contains n dirty) reachable
           (nodes, typeChanged) <- logTime 3 ("JVM: Liveness round, " ++ show (length names) ++ " functions") $
@@ -4495,12 +4561,12 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
           let contribution = contributionOf consByFn' touched
           let merged = SortedSet.union current contribution
           let delta = filter (\k => not (SortedSet.contains k current)) (Prelude.toList merged)
-          let dirtyFromLive = unionAll (map (revDepsOf revDeps) delta)
+          let dirtyFromLive = dirtiedByLive matchers delta
           let dirtyFromTypes = if isNil delta
                                  then SortedSet.empty
                                  else unionAll (map (revDepsOf revDeps) typeChanged)
           let stale' = staleAfter revDeps stale names typeChanged
-          loop narrowables revDeps (SortedSet.union dirtyFromLive dirtyFromTypes) stale' merged consByFn' refsByFn' liveFns'
+          loop matchers narrowables revDeps (SortedSet.union dirtyFromLive dirtyFromTypes) stale' merged consByFn' refsByFn' liveFns'
 
 -- For each spec entry with a TCon-family interface, find every sibling
 -- DCon's natural class and register that natural class to implement the

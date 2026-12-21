@@ -1269,7 +1269,16 @@ mutual
                               then Nothing
                               else Just sc.fieldTypes
                     _ => Nothing
-            let mSlotTypes = mByClass <|> mByFamily <|> mUniqueSafe
+            -- (d) `mGuarded`: nothing above says which class the value has,
+            --     but the constructor has one specialised class.  The
+            --     fields that are declared as primitives are read through
+            --     the class's guarded readers, which return the field of an
+            --     instance and convert the boxed property of any other
+            --     carrier, so no proof is needed.  The other fields stay
+            --     untyped (`guardedConSlots`).
+            declaredSlots <- getDeclaredConSlots
+            let mGuarded = guardedConSlots declaredSlots name entries
+            let mSlotTypes = mByClass <|> mByFamily <|> mUniqueSafe <|> mGuarded
             traverse_ (inferArg mSlotTypes) (zip args [0 .. length args])
             inferExpr expr
         where

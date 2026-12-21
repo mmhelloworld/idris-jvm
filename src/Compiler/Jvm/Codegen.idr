@@ -4057,7 +4057,7 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
       setSpecialisationPlan {stateRef = asmStateRef} ps.funPlan
       setConSpecialisationPlan {stateRef = asmStateRef} ps.conPlan ps.narrowableClasses
       inferFunctionType (Just initialFunctionType) def
-      inferDef
+      inferDefTypes
       -- Refine the natural return type to a family interface when the body
       -- provably produces one TCon instantiation; mutates the per-name
       -- AsmState so the change is observed by `functionType` below (=>
@@ -4096,7 +4096,7 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
                 setConSpecialisationPlan {stateRef = specRef} p.conPlan p.narrowableClasses
                 setCallbackSlotSigs {stateRef = specRef} !(getCallbackSlotSigs {stateRef = asmStateRef})
                 inferFunctionType {stateRef = specRef} (Just initialFunctionType) def
-                inferDef {stateRef = specRef}
+                inferDefTypes {stateRef = specRef}
                 -- Spec-return propagation: refine THIS spec's return to its
                 -- own family instantiation (no monomorphic gate — the spec's
                 -- instantiation is concrete) and write it back into the plan
@@ -4285,7 +4285,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
          -> NamedDef -> Core (SortedSet Name, SortedSet Name)
     drain initialFunctionType def = do
       inferFunctionType (Just initialFunctionType) def
-      inferDef
+      inferDefTypes
       log <- getConSiteLog
       body <- optimizedBody <$> getCurrentFunction
       pure (naturalConsOf log, refsExp SortedSet.empty body)

@@ -25,6 +25,7 @@ import Data.Nat
 import Data.String
 import Data.SortedSet
 import Libraries.Data.IntMap
+import Libraries.Data.NameIndex
 import Libraries.Data.NameMap
 import Libraries.Data.NatSet
 import Libraries.Data.StringMap
@@ -43,7 +44,7 @@ getContent = content
 
 export
 namesResolvedAs : Context -> NameMap Name
-namesResolvedAs ctxt = map Resolved ctxt.resolvedAs
+namesResolvedAs ctxt = map Resolved (toNameMap ctxt.resolvedAs)
 
 -- Implemented later, once we can convert to and from full names
 -- Defined in Core.TTC
@@ -1148,7 +1149,7 @@ clearCtxt
 export
 getFieldNames : Context -> Namespace -> List Name
 getFieldNames ctxt recNS
-  = let nms = resolvedAs ctxt in
+  = let nms = toNameMap (resolvedAs ctxt) in
     keys $ flip filterBy nms $ \ n =>
       case isRF n of
         Nothing => False
@@ -1178,7 +1179,7 @@ getSimilarNames nm = case show <$> userNameRoot nm of
                True <- predicate (nm, def)
                    | False => pure Nothing
                pure (Just (collapseDefault $ visibility def, dist))
-       kept <- NameMap.mapMaybeM @{CORE} test (resolvedAs (gamma defs))
+       kept <- NameMap.mapMaybeM @{CORE} test (toNameMap (resolvedAs (gamma defs)))
        pure $ Just (str, toList kept)
 
 export

@@ -208,6 +208,7 @@ modules =
     Libraries.Data.List.Thin,
     Libraries.Data.List01,
     Libraries.Data.List01.Quantifiers,
+    Libraries.Data.NameIndex,
     Libraries.Data.NameMap,
     Libraries.Data.NameMap.Traversable,
     Libraries.Data.NatSet,

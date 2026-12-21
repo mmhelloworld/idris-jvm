@@ -81,17 +81,13 @@ extendSyn newsyn
          -- private fixities from the one we are importing.
          -- We keep the local private fixities since they are visible in the
          -- current file.
-         let filteredFixities = removePrivate (fixities newsyn)
-         put Syn ({ fixities $= merge filteredFixities,
+         put Syn ({ fixities $= mergeFiltered ((/= Private) . vis) (fixities newsyn),
                     ifaces $= merge (ifaces newsyn),
                     modDocstrings $= mergeLeft (modDocstrings newsyn),
                     modDocexports $= mergeLeft (modDocexports newsyn),
                     defDocstrings $= merge (defDocstrings newsyn),
                     bracketholes $= sortedNub . ((bracketholes newsyn) ++) }
                   syn)
-  where
-    removePrivate : ANameMap FixityInfo -> ANameMap FixityInfo
-    removePrivate = fromList . filter ((/= Private) . vis . snd) . toList
 
 mkPrec : Fixity -> Nat -> OpPrec
 mkPrec InfixL = AssocL

@@ -108,3 +108,17 @@ merge (MkANameMap exact hier) ctxt
     insertFrom [] ctxt = ctxt
     insertFrom ((n, val) :: cs) ctxt
         = insertFrom cs (addName n val ctxt)
+
+-- Merge the entries of the first context which satisfy the predicate into
+-- the second, as `merge` does
+export
+mergeFiltered : (a -> Bool) -> ANameMap a -> ANameMap a -> ANameMap a
+mergeFiltered keep (MkANameMap exact hier) ctxt
+    = insertFrom (toList exact) ctxt
+  where
+    insertFrom : List (Name, a) -> ANameMap a -> ANameMap a
+    insertFrom [] ctxt = ctxt
+    insertFrom ((n, val) :: cs) ctxt
+        = if keep val
+             then insertFrom cs (addName n val ctxt)
+             else insertFrom cs ctxt

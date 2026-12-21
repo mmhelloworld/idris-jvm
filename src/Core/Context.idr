@@ -82,7 +82,7 @@ initCtxt : Core Context
 initCtxt = initCtxtS initSize
 
 addPossible : Name -> Int ->
-              UserNameMap (List PossibleName) -> UserNameMap (List PossibleName)
+              RootIndex (List PossibleName) -> RootIndex (List PossibleName)
 addPossible n i ps
     = case userNameRoot n of
            Nothing => ps
@@ -92,7 +92,7 @@ addPossible n i ps
                    Just nis => insert nr (Direct n i :: nis) ps
 
 addAlias : Name -> Name -> Int ->
-           UserNameMap (List PossibleName) -> UserNameMap (List PossibleName)
+           RootIndex (List PossibleName) -> RootIndex (List PossibleName)
 addAlias alias full i ps
     = case userNameRoot alias of
            Nothing => ps
@@ -101,9 +101,9 @@ addAlias alias full i ps
                    Nothing => insert nr [Alias alias full i] ps
                    Just nis => insert nr (Alias alias full i :: nis) ps
 
-export
-newEntry : Name -> Context -> Core (Int, Context)
-newEntry n ctxt
+-- Add a name at the next position, given the names with it added there
+newEntryAs : Name -> NameIndex -> Context -> Core (Int, Context)
+newEntryAs n names ctxt
     = do let idx = nextEntry ctxt
          let a = content ctxt
          arr <- get Arr
@@ -111,9 +111,13 @@ newEntry n ctxt
                  do arr' <- coreLift $ newArrayCopy (max arr + Grow) arr
                     put Arr arr'
          pure (idx, { nextEntry := idx + 1,
-                      resolvedAs $= insert n idx,
+                      resolvedAs := names,
                       possibles $= addPossible n idx
                     } ctxt)
+
+export
+newEntry : Name -> Context -> Core (Int, Context)
+newEntry n ctxt = newEntryAs n (insert n (nextEntry ctxt) (resolvedAs ctxt)) ctxt
 
 -- Get the position of the next entry in the context array, growing the
 -- array if it's out of bounds.
@@ -122,10 +126,9 @@ export
 getPosition : Name -> Context -> Core (Int, Context)
 getPosition (Resolved idx) ctxt = pure (idx, ctxt)
 getPosition n ctxt
-    = case lookup n (resolvedAs ctxt) of
-           Just idx =>
-              do pure (idx, ctxt)
-           Nothing => newEntry n ctxt
+    = case lookupOrInsert n (nextEntry ctxt) (resolvedAs ctxt) of
+           Left idx => pure (idx, ctxt)
+           Right names => newEntryAs n names ctxt
 
 newAlias : Name -> Name -> Context -> Core Context
 newAlias alias full ctxt

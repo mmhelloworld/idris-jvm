@@ -21,26 +21,38 @@ FileRange : Type
 FileRange = (FilePos, FilePos)
 
 -- The comparisons below are called many times for each position that is
--- recorded, so they don't go through the `Ord` implementation for pairs.
+-- recorded, so they don't go through the `Ord` implementation for pairs, and
+-- the measures in the tree hold the lines and columns themselves. A position
+-- as a pair is two boxed numbers behind another pointer, and comparing
+-- measures is most of what inserting into the map does.
 
-||| Same as `(<)`
-before : FilePos -> FilePos -> Bool
-before (line, col) (line', col') = line < line' || (line == line' && col < col')
-
-||| Same as `(<)`
-rangeBefore : FileRange -> FileRange -> Bool
-rangeBefore (low, high) (low', high')
-    = before low low' || (not (before low' low) && before high high')
+||| Same as `(<)` on positions
+before : (line, col, line', col' : Int) -> Bool
+before line col line' col' = line < line' || (line == line' && col < col')
 
 ||| Type for rightmost intervals, ordered by their low endpoints and annotated
-||| with the maximum of the high endpoints.
-data RMFileRange = MkRange FileRange FilePos
+||| with the maximum of the high endpoints: the start and the end of the low
+||| endpoint and then the high endpoint, each as a line and a column.
+data RMFileRange = MkRange Int Int Int Int Int Int
+
+||| Same as `(<)` on the low endpoints
+rangeBefore : RMFileRange -> RMFileRange -> Bool
+rangeBefore (MkRange sl sc el ec _ _) (MkRange sl' sc' el' ec' _ _)
+    = before sl sc sl' sc' || (not (before sl' sc' sl sc) && before el ec el' ec')
+
+lowEndpoint : RMFileRange -> FileRange
+lowEndpoint (MkRange sl sc el ec _ _) = ((sl, sc), (el, ec))
+
+highEndpoint : RMFileRange -> FilePos
+highEndpoint (MkRange _ _ _ _ hl hc) = (hl, hc)
 
 Eq RMFileRange where
-  (MkRange low high) == (MkRange low' high') = low == low' && high == high'
+  (MkRange sl sc el ec hl hc) == (MkRange sl' sc' el' ec' hl' hc')
+      = sl == sl' && sc == sc' && el == el' && ec == ec' && hl == hl' && hc == hc'
 
 Show RMFileRange where
-  showPrec p (MkRange low high) = showCon p "MkRange" $ showArg low ++ showArg high
+  showPrec p range
+      = showCon p "MkRange" $ showArg (lowEndpoint range) ++ showArg (highEndpoint range)
 
 Semigroup RMFileRange where
   -- The semigroup operation on righmost intervals is the composition of two
@@ -51,7 +63,8 @@ Semigroup RMFileRange where
   --    serving as signpost keys.
   -- 2) the operation on high endpoints returns the maximum of the endpoints,
   --    thus the FingerTree behaves as a max-priority queue.
-  (MkRange low high) <+> (MkRange low' high') = MkRange low' (if before high' high then high else high')
+  (MkRange _ _ _ _ hl hc) <+> range@(MkRange sl sc el ec hl' hc')
+      = if before hl' hc' hl hc then MkRange sl sc el ec hl hc else range
 
 data Interval = MkInterval RMFileRange | NoInterval
 
@@ -73,10 +86,10 @@ Monoid Interval where
   neutral = NoInterval
 
 Cast FileRange RMFileRange where
-  cast (l, h) = MkRange (l, h) h
+  cast ((sl, sc), (el, ec)) = MkRange sl sc el ec el ec
 
 Cast FileRange Interval where
-  cast (l, h) = MkInterval (MkRange (l, h) h)
+  cast range = MkInterval (cast range)
 
 Cast RMFileRange Interval where
   cast = MkInterval
@@ -544,18 +557,18 @@ export
 Show a => Show (PosMap a) where
   showPrec p xs = showCon p "fromList" $ showArg (foldr (::) [] xs)
 
-larger : FileRange -> Interval -> Bool
-larger i (MkInterval (MkRange k _)) = not (rangeBefore k i)
+larger : RMFileRange -> Interval -> Bool
+larger i (MkInterval k) = not (rangeBefore k i)
 larger i NoInterval = False
 
-larger' : FileRange -> Interval -> Bool
-larger' i (MkInterval (MkRange k _)) = rangeBefore i k
+larger' : RMFileRange -> Interval -> Bool
+larger' i (MkInterval k) = rangeBefore i k
 larger' i NoInterval = False
 
 ||| Inserts a new element in the map, in lexicographical order.
 export
 insert : Measure a => a -> PosMap a -> PosMap a
-insert v m = let (l, r) = split (larger (measure v)) m in l ++ (v <| r)
+insert v m = let (l, r) = split (larger (measureRM v)) m in l ++ (v <| r)
 
 ||| Builds a new map from a list of measurable elements, inserting in
 ||| lexicographical order.
@@ -569,13 +582,13 @@ merge2 : Measure a => PosMap a -> PosMap a -> PosMap a
 merge1 xs ys =
   case viewl xs of
        EmptyL => ys
-       a <: as' => let (l, r) = split (larger (measure a)) ys in
+       a <: as' => let (l, r) = split (larger (measureRM a)) ys in
                        l ++ (a <| assert_total (merge2 as' r))
 
 merge2 xs ys =
   case viewl ys of
        EmptyL => xs
-       b <: bs' => let (l, r) = split (larger' (measure b)) xs in
+       b <: bs' => let (l, r) = split (larger' (measureRM b)) xs in
                        l ++ (b <| assert_total (merge1 r bs'))
 
 ||| Merges two interval maps.
@@ -584,11 +597,11 @@ union : Measure a => PosMap a -> PosMap a -> PosMap a
 union xs ys = merge1 xs ys
 
 atleast : FilePos -> Interval -> Bool
-atleast k (MkInterval (MkRange _ high)) = not (before high k)
+atleast (line, col) (MkInterval (MkRange _ _ _ _ hl hc)) = not (before hl hc line col)
 atleast k NoInterval = False
 
 greater : FilePos -> Interval -> Bool
-greater k (MkInterval (MkRange low _)) = fst low > k
+greater (line, col) (MkInterval (MkRange sl sc _ _ _ _)) = before line col sl sc
 greater k NoInterval = False
 
 ||| Finds all the intervals that overlap with the given interval.
@@ -608,8 +621,7 @@ inRange low high t = matches (takeUntil (greater high) t)
 export
 exactRange : MeasureRM a => FilePos -> FilePos -> PosMap a -> List a
 exactRange low high t = flip List.mapMaybe (inRange low high t) $ \ a =>
-  do let (MkRange rng _) = measureRM a
-     guard (rng == (low, high))
+  do guard (lowEndpoint (measureRM a) == (low, high))
      pure a
 
 ||| Returns all the interval that contains the given point.
@@ -633,10 +645,10 @@ bounds : Measure a => PosMap a -> Maybe FileRange
 bounds t =
   case measureTree t of
        NoInterval => Nothing
-       MkInterval (MkRange _ high) =>
+       MkInterval range =>
          case viewl t of
               EmptyL => Nothing
-              x <: _ => Just (fst (measure x), high)
+              x <: _ => Just (fst (measure x), highEndpoint range)
 
 public export
 Measure NonEmptyFC where

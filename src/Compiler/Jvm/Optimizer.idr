@@ -2699,9 +2699,15 @@ rewriteSpecCalls log plan = go where
     goConstAlt : NamedConstAlt -> NamedConstAlt
     goConstAlt (MkNConstAlt c body) = MkNConstAlt c (go body)
 
-export
-inferDef : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> {auto stateRef: Ref AsmState AsmState} -> Core ()
-inferDef = do
+-- Infers the types of the current function's body. `mergeScopes` also
+-- gives every scope the variables of its enclosing scopes, which only the
+-- assembly of the function reads: the passes that infer a function to learn
+-- its type and its call sites (the specialisation plan, liveness) leave it
+-- out. It walks the chain of enclosing scopes from every scope and was a
+-- sixth of code generation time for a self-hosting build.
+inferDefWith : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> {auto stateRef: Ref AsmState AsmState}
+             -> (mergeScopes : Bool) -> Core ()
+inferDefWith mergeScopes = do
     jname <- getRootMethodName
     Just function <- findFunction jname
       | Nothing => throw (GenericMsg emptyFC ("Unable to find function \{show jname}"))
@@ -2720,7 +2726,7 @@ inferDef = do
         -- (`f x = g x`) the construction-site scan can't see.
         bodyReturnType <- inferExpr expr
         setInferredReturnType bodyReturnType
-        updateScopeVariableTypes
+        when mergeScopes updateScopeVariableTypes
         -- Rewire any call site whose inferred argument types match a $sp
         -- variant from the plan.  Persists the rewritten body BOTH on the
         -- current AsmState AND in the global function map — assembleDefinition
@@ -2735,3 +2741,13 @@ inferDef = do
         setCurrentFunction function'
         coreLift $ addFunction jname function'
         when (shouldDebugFunction jname) $ showScopes (scopeCounter !getState - 1)
+
+||| Infers the current function for assembly
+export
+inferDef : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> {auto stateRef: Ref AsmState AsmState} -> Core ()
+inferDef = inferDefWith True
+
+||| Infers the current function for its type and call sites only: it cannot be assembled afterwards
+export
+inferDefTypes : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> {auto stateRef: Ref AsmState AsmState} -> Core ()
+inferDefTypes = inferDefWith False

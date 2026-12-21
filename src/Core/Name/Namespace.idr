@@ -196,13 +196,20 @@ isInPathOf i (MkNS ns) = i `elem` ns
 -- INSTANCES
 -------------------------------------------------------------------------------------
 
+-- The same as `==` on `List String`, but without passing the dictionary for
+-- `String` around, since this is called a lot.
+eqIdents : List String -> List String -> Bool
+eqIdents [] [] = True
+eqIdents (x :: xs) (y :: ys) = if x == y then eqIdents xs ys else False
+eqIdents _ _ = False
+
 export
 Eq Namespace where
-  (MkNS ms) == (MkNS ns) = ms == ns
+  (MkNS ms) == (MkNS ns) = eqIdents ms ns
 
 export
 Eq ModuleIdent where
-  (MkMI ms) == (MkMI ns) = ms == ns
+  (MkMI ms) == (MkMI ns) = eqIdents ms ns
 
 -- The same order as `Ord (List String)`, but without passing the dictionary for
 -- `String` around, since this is called a lot.

@@ -16,6 +16,7 @@ import Data.List1
 import Data.String
 
 import Libraries.Data.IntMap
+import Libraries.Data.NameIndex
 import Libraries.Data.NameMap
 import Libraries.Data.NatSet
 import Libraries.Data.UserNameMap
@@ -407,7 +408,7 @@ record Context where
     firstEntry : Int -- First entry in the current source file
     nextEntry : Int
     -- Map from full name to its position in the context
-    resolvedAs : NameMap Int
+    resolvedAs : NameIndex
     -- Map from usernames to all the possible names in all namespaces
     possibles : UserNameMap (List PossibleName)
     -- Reference to the actual content, indexed by Int

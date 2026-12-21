@@ -25,6 +25,7 @@ import Idris.Resugar
 import Idris.Doc.String
 
 import Data.SortedMap
+import Libraries.Data.NatSet
 import Data.SortedSet
 import Data.List
 import Data.List.Lazy
@@ -975,7 +976,7 @@ adjustCallbackSlotTypes programName declSlots (arg :: args) (slot :: slots) =
           else case callbackSigForArg (fromMaybe CallbackNone (head' declSlots)) arg of
                  Just sig => callbackIfaceType programName sig
                  Nothing => slot
-  in adjusted :: adjustCallbackSlotTypes programName (drop 1 declSlots) args slots
+  in adjusted :: adjustCallbackSlotTypes programName (Data.List.drop 1 declSlots) args slots
 adjustCallbackSlotTypes _ _ _ slots = slots
 
 -- Reference-type narrowings a function spec can accept: RECORD/UNIT spec
@@ -1540,7 +1541,7 @@ mutual
     inferAppArgs calleeSlots declSlots [] = pure []
     inferAppArgs calleeSlots declSlots (arg :: rest) = do
         argType <- inferAppArg (head' calleeSlots) (fromMaybe CallbackNone (head' declSlots)) arg
-        restTypes <- inferAppArgs (drop 1 calleeSlots) (drop 1 declSlots) rest
+        restTypes <- inferAppArgs (Data.List.drop 1 calleeSlots) (Data.List.drop 1 declSlots) rest
         pure (argType :: restTypes)
       where
         inferAppArg : Maybe InferredType -> CallbackSlot -> NamedCExp -> Core InferredType
@@ -1955,6 +1956,38 @@ namespace TermType
         | Nothing => pure Nothing
       (ret ::: args) <- getFnType [] term
       pure $ Just $ MkInferredFunctionType ret (reverse args)
+
+  erasedBinders : {vars : _} -> Nat -> Term vars -> List Nat
+  erasedBinders position (Bind _ _ (Pi _ count _ _) sc) =
+    if count == plusNeutral
+      then position :: erasedBinders (S position) sc
+      else erasedBinders (S position) sc
+  erasedBinders _ _ = []
+
+  -- The type of a function that is compiled with more parameters than its
+  -- declaration has.  A function that returns `Core a`, `IO a` or another
+  -- wrapper of a function type is compiled with the wrapped function's
+  -- parameter merged into its own (`Compiler.Inline.mergeLambdas`): the
+  -- declared parameters come first with their declared types, and the
+  -- merged ones and the result are untyped.  The declared parameters are
+  -- those the compiler keeps only when the erased binders of the type are
+  -- exactly the arguments it erases; otherwise there is no telling which
+  -- parameter is which.
+  export
+  getMergedTermJvmType : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> Name -> (arity : Nat)
+                       -> Core (Maybe InferredFunctionType)
+  getMergedTermJvmType name arity = do
+      defs <- get Ctxt
+      Just gdef <- lookupCtxtExact name (gamma defs)
+        | Nothing => pure Nothing
+      Just term <- getTypeTerm name
+        | Nothing => pure Nothing
+      (_ ::: args) <- getFnType [] term
+      let declared = reverse args
+      pure $ if length declared < arity && sort (NatSet.toList (eraseArgs gdef)) == erasedBinders 0 term
+        then Just $ MkInferredFunctionType inferredObjectType
+               (declared ++ replicate (arity `minus` length declared) inferredObjectType)
+        else Nothing
 
   -- Declaration-driven callback-slot classification for higher-order
   -- specialisation: one CallbackSlot per unerased top-level parameter
@@ -2612,10 +2645,11 @@ getInitialFunctionType idrisName (MkNmFun args expr) = do
         else replicate arity inferredObjectType
   let runtimeType = MkInferredFunctionType inferredObjectType parameterTypes
   maybeTermType <- TermType.getTermJvmType idrisName
-  pure $ case maybeTermType of
+  case maybeTermType of
     Just termType =>
-      if arity == getArity termType then termType else runtimeType
-    Nothing => runtimeType
+      if arity == getArity termType then pure termType
+        else fromMaybe runtimeType <$> TermType.getMergedTermJvmType idrisName arity
+    Nothing => pure runtimeType
 getInitialFunctionType _ _ = do
   name <- getRootMethodName
   throw $ GenericMsg emptyFC "Not a function \{show name}"

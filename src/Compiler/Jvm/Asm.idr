@@ -714,6 +714,13 @@ record AsmState where
     -- refined spec return), covering producers the construction-site scan
     -- misses.  Reset to `IUnknown` by `inferFunctionType`.
     inferredReturnType : InferredType
+    -- The primitive types that the declarations of data constructors give
+    -- their fields, one entry per field, `Object` for any other field (see
+    -- `findConDeclaredSlots`).  A construction site stores an unboxed value
+    -- in such a field whether or not it knows its argument to be one.
+    -- Computed once per program from the Ctxt and threaded to every
+    -- AsmState, like `callbackSlotSigs`.
+    declaredConSlots : SortedMap Name (List InferredType)
 
 namespace AsmState
   export
@@ -724,7 +731,7 @@ namespace AsmState
     lineNumberLabels <- Map.newTreeMap {key=Int} {value=String}
     variableLiveLabels <- Map.newTreeMap {key=String} {value=String}
     let function = MkFunction name (MkInferredFunctionType IUnknown []) (subtyping scopes) 0 (NmCrash emptyFC "uninitialized function")
-    pure $ MkAsmState function SortedMap.empty SortedMap.empty SortedSet.empty 0 0 0 0 lineNumberLabels variableLiveLabels assembler [] [] SortedSet.empty SortedMap.empty SortedMap.empty IUnknown
+    pure $ MkAsmState function SortedMap.empty SortedMap.empty SortedSet.empty 0 0 0 0 lineNumberLabels variableLiveLabels assembler [] [] SortedSet.empty SortedMap.empty SortedMap.empty IUnknown SortedMap.empty
 
   export
   fromIdrisName : Name -> IO AsmState
@@ -2766,6 +2773,14 @@ getCallbackSlotSigs = callbackSlotSigs <$> getState
 export
 setCallbackSlotSigs : {auto stateRef: Ref AsmState AsmState} -> SortedMap String (List CallbackSlot) -> Core ()
 setCallbackSlotSigs sigs = updateState $ { callbackSlotSigs := sigs }
+
+export
+getDeclaredConSlots : {auto stateRef: Ref AsmState AsmState} -> Core (SortedMap Name (List InferredType))
+getDeclaredConSlots = declaredConSlots <$> getState
+
+export
+setDeclaredConSlots : {auto stateRef: Ref AsmState AsmState} -> SortedMap Name (List InferredType) -> Core ()
+setDeclaredConSlots slots = updateState $ { declaredConSlots := slots }
 
 getAndUpdateFunction : {auto stateRef: Ref AsmState AsmState} -> (Function -> Function) -> Core Function
 getAndUpdateFunction f = do

@@ -3237,9 +3237,10 @@ assembleSpec : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo}
             -> SpecialisationPlan -> ConSpecialisationPlan -> SortedSet Name
             -> SortedMap String (List String)
             -> SortedMap String (List CallbackSlot)
+            -> (conSlots : SortedMap Name (List InferredType))
             -> (narrowableClasses : SortedSet String)
             -> SpecialisedSignature -> Core ()
-assembleSpec plan conPlan natLive natIfaces cbSigs narrowableClasses (MkSpecialisedSig specName def specType) = do
+assembleSpec plan conPlan natLive natIfaces cbSigs conSlots narrowableClasses (MkSpecialisedSig specName def specType) = do
   asmState <- coreLift $ AsmState.fromIdrisName specName
   stateRef <- newRef AsmState asmState
   setSpecialisationPlan {stateRef} plan
@@ -3247,6 +3248,7 @@ assembleSpec plan conPlan natLive natIfaces cbSigs narrowableClasses (MkSpeciali
   setNaturalConsLive {stateRef} natLive
   setNaturalToTConIfaces {stateRef} natIfaces
   setCallbackSlotSigs {stateRef} cbSigs
+  setDeclaredConSlots {stateRef} conSlots
   inferFunctionType {stateRef} (Just specType) def
   inferDef {stateRef}
   assemble {stateRef} specName emptyFC
@@ -3299,8 +3301,9 @@ assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns inferred narrowab
       Nothing => pure ()
     assemble {stateRef=stateRef} name fc
   cbSigs <- getCallbackSlotSigs {stateRef}
+  conSlots <- getDeclaredConSlots {stateRef}
   traverse_ (\sp => when (SortedSet.contains sp.name liveFns) $
-                      assembleSpec plan conPlan natLive natIfaces cbSigs narrowableClasses sp)
+                      assembleSpec plan conPlan natLive natIfaces cbSigs conSlots narrowableClasses sp)
             (fromMaybe [] $ SortedMap.lookup name plan)
   assembleNameFcStateRefs plan conPlan natLive natIfaces liveFns inferred narrowableClasses defs rest
 
@@ -4161,6 +4164,7 @@ buildSpecialisationPlan programName defs stateRefs revDeps reachable = iterate
                 setSpecialisationPlan {stateRef = specRef} p.funPlan
                 setConSpecialisationPlan {stateRef = specRef} p.conPlan p.narrowableClasses
                 setCallbackSlotSigs {stateRef = specRef} !(getCallbackSlotSigs {stateRef = asmStateRef})
+                setDeclaredConSlots {stateRef = specRef} !(getDeclaredConSlots {stateRef = asmStateRef})
                 inferFunctionType {stateRef = specRef} (Just initialFunctionType) def
                 inferDefTypes {stateRef = specRef}
                 -- Spec-return propagation: refine THIS spec's return to its
@@ -4383,9 +4387,10 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
     -- natural functions and specs are nodes; the name is the site ORIGIN so
     -- `loop` can drop sites in dead (unreachable) functions.
     gatherForSpec : (narrowables : SortedSet String) -> SortedSet Name -> NamedDef -> SortedMap String (List CallbackSlot)
+                 -> (conSlots : SortedMap Name (List InferredType))
                  -> SpecialisedSignature
                  -> Core (Name, SortedSet Name, SortedSet Name, Bool)
-    gatherForSpec narrowables current def cbSigs (MkSpecialisedSig specName specDef specType) = do
+    gatherForSpec narrowables current def cbSigs conSlots (MkSpecialisedSig specName specDef specType) = do
       let specParams = specType.parameterTypes
       let arity = case def of
                     MkNmFun ps _ => length ps
@@ -4402,6 +4407,7 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
       setConSpecialisationPlan {stateRef = specRef} conPlan narrowables
       setNaturalConsLive {stateRef = specRef} current
       setCallbackSlotSigs {stateRef = specRef} cbSigs
+      setDeclaredConSlots {stateRef = specRef} conSlots
       (sites, refs) <- drain {stateRef = specRef} specInitial specDef
       specType' <- inferredFunctionType <$> getCurrentFunction {stateRef = specRef}
       pure (specName, sites, refs, maybe True (/= specType') prevSpecType)
@@ -4422,7 +4428,8 @@ computeNaturalConsLive defs stateRefs plan conPlan reverseDeps reachable roots =
       finalType <- inferredFunctionType <$> getCurrentFunction {stateRef = asmStateRef}
       let specs = fromMaybe [] $ SortedMap.lookup name plan
       cbSigs <- getCallbackSlotSigs {stateRef = asmStateRef}
-      specResults <- traverse (gatherForSpec narrowables current def cbSigs) specs
+      conSlots <- getDeclaredConSlots {stateRef = asmStateRef}
+      specResults <- traverse (gatherForSpec narrowables current def cbSigs conSlots) specs
       let nodes = (name, naturalSites, natRefs)
                     :: map (\(sn, s, r, _) => (sn, s, r)) specResults
       pure (nodes, finalType /= initialFunctionType || any (\(_, _, _, c) => c) specResults)
@@ -4733,6 +4740,26 @@ computeCallbackSlotSigs nameFcDefs = go SortedMap.empty nameFcDefs
         else go acc rest
     go acc (_ :: rest) = go acc rest
 
+-- The declared primitive fields of the data constructors that the
+-- definitions refer to, see `findConDeclaredSlots`
+computeDeclaredConSlots : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo}
+                       -> LazyList (Name, FC, NamedDef)
+                       -> Core (SortedMap Name (List InferredType))
+computeDeclaredConSlots nameFcDefs = go SortedMap.empty (Prelude.toList (names SortedSet.empty nameFcDefs))
+  where
+    names : SortedSet Name -> LazyList (Name, FC, NamedDef) -> SortedSet Name
+    names acc [] = acc
+    names acc ((_, _, MkNmFun _ body) :: rest) = names (refsExp acc body) rest
+    names acc ((_, _, MkNmError body) :: rest) = names (refsExp acc body) rest
+    names acc (_ :: rest) = names acc rest
+
+    go : SortedMap Name (List InferredType) -> List Name -> Core (SortedMap Name (List InferredType))
+    go acc [] = pure acc
+    go acc (name :: rest) = do
+      Just slots <- findConDeclaredSlots name
+        | Nothing => go acc rest
+      go (SortedMap.insert name slots acc) rest
+
 ||| Compile a TT expression to JVM bytecode
 compileToJvmBytecode : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> String -> String -> ClosedTerm -> Core ()
 compileToJvmBytecode outputDirectory outputFile term = do
@@ -4764,6 +4791,8 @@ compileToJvmBytecode outputDirectory outputFile term = do
     -- see the same configuration.
     callbackSigs <- logTime 2 "JVM: Callback signatures" $ computeCallbackSlotSigs nameFcDefs
     traverse_ (\(_, r) => setCallbackSlotSigs {stateRef = r} callbackSigs) (SortedMap.toList stateRefsMap)
+    declaredConSlots <- logTime 2 "JVM: Declared constructor fields" $ computeDeclaredConSlots nameFcDefs
+    traverse_ (\(_, r) => setDeclaredConSlots {stateRef = r} declaredConSlots) (SortedMap.toList stateRefsMap)
     let revDeps = buildReverseDeps namedDefsByName reachable
     (plan, conPlan) <- logTime 2 "JVM: Specialisation plan" $
       buildSpecialisationPlan programName namedDefsByName stateRefsMap revDeps reachable

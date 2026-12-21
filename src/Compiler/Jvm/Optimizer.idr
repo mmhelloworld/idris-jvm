@@ -1696,7 +1696,18 @@ mutual
       -- VerifyError when a later caller pushes the spec instance into a
       -- slot typed against the older descriptor.  Normalizing makes the
       -- spec's paramTypes stable across iterations.
-      let normalizedArgTypes = map normalizeRef inferredArgTypes
+      -- A field that the constructor's declaration types as a primitive is
+      -- stored unboxed whether or not this site knows its argument to be
+      -- one: emission unboxes the argument (`assembleConSpec`).  Sites
+      -- then agree on one class for the constructor instead of each
+      -- recording the fields it happened to know, and a constructor whose
+      -- primitive fields are all declared is known to the plan from its
+      -- first site.
+      declaredSlots <- fromMaybe [] . SortedMap.lookup name <$> getDeclaredConSlots
+      let observedArgTypes = map normalizeRef inferredArgTypes
+      let normalizedArgTypes = if length declaredSlots == length observedArgTypes
+            then zipWith declaredSlot observedArgTypes declaredSlots
+            else observedArgTypes
       updateState { conSiteLog $= ((fc, name, conInfo, tag, normalizedArgTypes) :: ) }
       -- Return the IRef of the JVM class that `assembleCon` will actually
       -- emit at this site.  This is what drives function-spec discovery:
@@ -1738,6 +1749,9 @@ mutual
       where
         normalizeRef : InferredType -> InferredType
         normalizeRef ty = if isPrimitive ty then ty else inferredObjectType
+
+        declaredSlot : (observed : InferredType) -> (declared : InferredType) -> InferredType
+        declaredSlot observed declared = if isPrimitive observed then observed else declared
 
         slotMatch : InferredType -> InferredType -> Bool
         slotMatch spec arg =
@@ -1987,6 +2001,29 @@ namespace TermType
       pure $ if length declared < arity && sort (NatSet.toList (eraseArgs gdef)) == erasedBinders 0 term
         then Just $ MkInferredFunctionType inferredObjectType
                (declared ++ replicate (arity `minus` length declared) inferredObjectType)
+        else Nothing
+
+  -- The primitive types that a data constructor's declaration gives its
+  -- fields: one entry per field the compiler keeps, `Object` for a field of
+  -- any other type.  `Nothing` when no field is declared as a primitive,
+  -- for a constructor the compiler removes (a newtype), and when the erased
+  -- binders of the type are not exactly the arguments the compiler erases,
+  -- as the fields cannot be told apart then.
+  export
+  findConDeclaredSlots : {auto c : Ref Ctxt Defs} -> {auto s : Ref Syn SyntaxInfo} -> Name
+                       -> Core (Maybe (List InferredType))
+  findConDeclaredSlots name = do
+      defs <- get Ctxt
+      Just gdef <- lookupCtxtExact name (gamma defs)
+        | Nothing => pure Nothing
+      let DCon _ _ Nothing = definition gdef
+        | _ => pure Nothing
+      Just term <- getTypeTerm name
+        | Nothing => pure Nothing
+      (_ ::: args) <- getFnType [] term
+      let slots = map (\ty => if isPrimitive ty then ty else inferredObjectType) (reverse args)
+      pure $ if any isPrimitive slots && sort (NatSet.toList (eraseArgs gdef)) == erasedBinders 0 term
+        then Just slots
         else Nothing
 
   -- Declaration-driven callback-slot classification for higher-order

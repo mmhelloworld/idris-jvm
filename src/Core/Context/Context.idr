@@ -410,7 +410,7 @@ record Context where
     -- Map from full name to its position in the context
     resolvedAs : NameIndex
     -- Map from usernames to all the possible names in all namespaces
-    possibles : UserNameMap (List PossibleName)
+    possibles : RootIndex (List PossibleName)
     -- Reference to the actual content, indexed by Int
     content : Ref Arr (IOArray ContextEntry)
     -- Branching depth, in a backtracking elaborator. 0 is top level; at lower

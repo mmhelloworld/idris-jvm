@@ -90,6 +90,18 @@ insert n i (MkNameIndex m)
                           Nothing => MkNameIndex (insert h (More n i b) m)
                           Just b' => MkNameIndex (insert h b' m)
 
+-- The position of a name, or the index with the name added at the given
+-- position when it has none.
+export
+lookupOrInsert : Name -> Int -> NameIndex -> Either Int NameIndex
+lookupOrInsert n i (MkNameIndex m)
+    = let h = hashName 5381 n in
+      case lookup h m of
+           Nothing => Right (MkNameIndex (insert h (One n i) m))
+           Just b => case find n b of
+                          Nothing => Right (MkNameIndex (insert h (More n i b) m))
+                          Just i' => Left i'
+
 -- The names in order, for the few places that list them.
 export
 toNameMap : NameIndex -> NameMap Int
@@ -98,3 +110,46 @@ toNameMap (MkNameIndex m) = foldl add empty (values m)
     add : NameMap Int -> Bucket -> NameMap Int
     add acc (One n i) = insert n i acc
     add acc (More n i rest) = add (insert n i acc) rest
+
+-- The same for the roots of names: the context keeps the possible full names
+-- of each root, and adds to them for every name that is added to it.
+namespace Root
+  data RootBucket : Type -> Type where
+    One : UserName -> v -> RootBucket v
+    More : UserName -> v -> RootBucket v -> RootBucket v
+
+  find : UserName -> RootBucket v -> Maybe v
+  find n (One n' val) = if n == n' then Just val else Nothing
+  find n (More n' val rest) = if n == n' then Just val else find n rest
+
+  replace : UserName -> v -> RootBucket v -> Maybe (RootBucket v)
+  replace n val (One n' _) = if n == n' then Just (One n val) else Nothing
+  replace n val (More n' val' rest)
+      = if n == n'
+           then Just (More n val rest)
+           else More n' val' <$> replace n val rest
+
+  export
+  data RootIndex : Type -> Type where
+    MkRootIndex : IntMap (RootBucket v) -> RootIndex v
+
+  export
+  empty : RootIndex v
+  empty = MkRootIndex empty
+
+  export
+  lookup : UserName -> RootIndex v -> Maybe v
+  lookup n (MkRootIndex m)
+      = case lookup (hashUserName 5381 n) m of
+             Nothing => Nothing
+             Just b => find n b
+
+  export
+  insert : UserName -> v -> RootIndex v -> RootIndex v
+  insert n val (MkRootIndex m)
+      = let h = hashUserName 5381 n in
+        case lookup h m of
+             Nothing => MkRootIndex (insert h (One n val) m)
+             Just b => case replace n val b of
+                            Nothing => MkRootIndex (insert h (More n val b) m)
+                            Just b' => MkRootIndex (insert h b' m)

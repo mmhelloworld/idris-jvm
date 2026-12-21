@@ -10,6 +10,7 @@ import Control.Monad.Reader
 import Control.Monad.State
 
 import Compiler.Common
+import Core.Case.CaseTree
 import Core.CompileExpr
 import Core.Context
 import Core.Core
@@ -1952,8 +1953,27 @@ namespace TermType
     else if !(isEnumType name) then pure IInt
     else pure inferredObjectType
 
+  -- The type that a synonym such as `Key = Int` stands for, when that is a
+  -- primitive type or a type constructor.  Normalising a declared type does
+  -- not unfold a synonym which is private to another namespace, so it is
+  -- still there by name.
+  getSynonymType : {auto c : Ref Ctxt Defs} -> (fuel : Nat) -> Name -> Core InferredType
+  getSynonymType Z _ = pure inferredObjectType
+  getSynonymType (S fuel) name = do
+    defs <- get Ctxt
+    Just (PMDef _ [] (STerm _ rhs) _ _) <- lookupDefExact name (gamma defs)
+      | _ => pure inferredObjectType
+    case getFnArgs !(toFullNames rhs) of
+      (PrimVal _ c, []) => pure (getConstantType c)
+      (Ref _ Func synonym, []) => getSynonymType fuel synonym
+      (Ref _ (TyCon {}) tyName, _) => getConstructorType tyName
+      _ => pure inferredObjectType
+
   mutual
     getFnType' : {auto c : Ref Ctxt Defs} -> {vars : _} -> List InferredType -> Term vars -> List (Term vars) -> Core (List1 InferredType)
+    getFnType' types (Ref _ Func synonym) [] = do
+      synonymType <- getSynonymType 8 synonym
+      pure (synonymType ::: types)
     getFnType' types (Ref _ _ tyName) args = do
       constructorType <- getConstructorType tyName
       pure (constructorType ::: types)

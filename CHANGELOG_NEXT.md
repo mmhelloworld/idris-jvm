@@ -116,10 +116,11 @@ should target this file (`CHANGELOG_NEXT`).
 * Fixed implicit bindings in local definitions (#2521).
 * Fixed weighted edit distance for empty strings (name suggestions)
 
-* Typechecking the compiler on one thread is about 20% faster when it runs on
-  the JVM: names are compared without going through the trampoline, the
-  directories for imports are worked out once per import, and reading TTC files
-  and recording source positions are cheaper.
+* Typechecking is faster on one thread, most of all when the compiler runs on
+  the JVM: full names are looked up in the context by hash, names are compared
+  without going through the trampoline, the directories for imports are worked
+  out once per import, the fixities of an import are merged in one pass, and
+  reading TTC files and recording source positions are cheaper.
 
 ### Building/Packaging changes
 
@@ -151,6 +152,23 @@ should target this file (`CHANGELOG_NEXT`).
   ([JDK-8327963](https://bugs.openjdk.org/browse/JDK-8327963)).
   To compile on Java 26 for an older Java, set `IDRIS_JVM_TARGET_VERSION`, for
   example to `21`.
+* The compiler builds itself on one thread in about three quarters of the
+  time that it took before these changes, and is now about as fast at it as
+  the Chez-hosted compiler is at building itself. See `profiling/README.md` for
+  how this is measured; the `Performance` workflow runs the comparison.
+  With `--jobs 4` it builds itself in a little under 60% of the time Chez takes,
+  and in about half with the build for Java 26.
+* Short chains of mutual tail calls run as direct calls and fall back to the
+  trampoline only at depth 32. A pair of mutually tail-recursive functions,
+  such as a function and its case block, becomes one loop.
+* Constructor fields that are declared with a primitive type are stored
+  unboxed, and pattern matches read them unboxed.
+* Functions that return `IO` or a similar function type keep the declared
+  types of their parameters, and private type synonyms such as `Key = Int` are
+  seen through, so that more values stay unboxed.
+* Code generation is faster: it reuses inferred types between its passes and
+  infers again only the functions that a change can affect.
+* Copying between buffers copies in bulk.
 * Releases have a second download, `idris2-<version>-java26.zip`, with the
   compiler built for Java 26. It needs Java 26 or later.
 * The compiler runs on Java versions that are newer than the ASM library it

@@ -1,6 +1,7 @@
 name: Performance
-# Times the JVM compiler and a Chez compiler of the same upstream commit, each
-# building itself, and reports typechecking and code generation separately.
+# Times the JVM compiler, on Java 21 and built for Java 26, and a Chez compiler
+# of the same upstream commit, each building itself, and reports typechecking
+# and code generation separately.
 # The runners are shared machines: read the ratio between the two compilers,
 # which ran in turns on one machine, and not the seconds.
 on:
@@ -96,6 +97,20 @@ jobs:
           mvn -B clean package -DskipTests
           unzip -q "idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$HOME/bin/stage2"
 
+      # Classes for Java 26 or later read constructor ids from a field, so
+      # this compiler is a different program, which needs Java 26 to run
+      - name: Set up JDK 26
+        uses: actions/setup-java@v5
+        with:
+          java-version: '26'
+          distribution: 'zulu'
+          cache: 'maven'
+
+      - name: Build with the new version for Java 26
+        run: |
+          mvn -B clean package -DskipTests
+          unzip -q "idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$HOME/bin/stage2-java26"
+
       - name: Time the builds
         env:
           ROUNDS: ${{ inputs.rounds || '2' }}
@@ -103,6 +118,10 @@ jobs:
         run: |
           export JVM_IDRIS2="$HOME/bin/stage2/idris2-$NEW_VERSION/exec/idris2"
           export JVM_PREFIX="$HOME/bin/stage2/idris2-$NEW_VERSION/env"
+          export JVM_JAVA_HOME="$JAVA_HOME_21_X64"
+          export JVM2_IDRIS2="$HOME/bin/stage2-java26/idris2-$NEW_VERSION/exec/idris2"
+          export JVM2_PREFIX="$HOME/bin/stage2-java26/idris2-$NEW_VERSION/env"
+          export JVM2_JAVA_HOME="$JAVA_HOME_26_X64"
           ./profiling/build-compare.sh -r "$ROUNDS" -j "$JOBS" -s -l ci
           {
             echo "## Full build, JVM against Chez"

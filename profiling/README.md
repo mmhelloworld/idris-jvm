@@ -156,12 +156,16 @@ JVM compiler. It needs a reference made by the current `setup-chez.sh`, which
 also installs the support files that Chez code generation reads; running the
 script again adds them to an older reference without bootstrapping again.
 
+`JVM2_IDRIS2`, `JVM2_PREFIX` and `JVM2_JAVA_HOME` add a second JVM compiler to
+every round, for example the one built for Java 26, and `JVM_JAVA_HOME` chooses
+the JDK for the first. The summary names each by the Java version it ran on.
+
 The `Performance` workflow (`.github/workflows/performance.yml`) does all of
-this on GitHub: it builds the Chez reference, builds the JVM compiler twice,
-runs this script and puts the summary on the page of the workflow run. It runs
-on pushes to `main` that touch the compiler, on pull requests that change the
-workflow or these scripts, and on demand. The runners are
-shared machines, so compare the ratio and not the seconds.
+this on GitHub: it builds the Chez reference, builds the JVM compiler twice and
+once more for Java 26, runs this script and puts the summary on the page of the
+workflow run. It runs on pushes to `main` that touch the compiler, on pull
+requests that change the workflow or these scripts, and on demand. The runners
+are shared machines, so compare the ratio and not the seconds.
 
 ## Stage-1 vs stage-2: what are you measuring?
 

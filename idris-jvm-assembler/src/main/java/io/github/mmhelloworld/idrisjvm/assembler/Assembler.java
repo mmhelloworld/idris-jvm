@@ -995,20 +995,6 @@ public final class Assembler {
     clinit.visitEnd();
   }
 
-  private static String guardedReaderConversion(String descriptor) {
-    return switch (descriptor) {
-      case "I" -> "toInt";
-      case "J" -> "toLong";
-      case "D" -> "toDouble";
-      case "C" -> "toChar";
-      case "Z" -> "toBoolean";
-      case "B" -> "toByte";
-      case "S" -> "toShort";
-      case "F" -> "toFloat";
-      default -> null;
-    };
-  }
-
   // FFI entry-point for the TCon-interface variant. Like the untyped creator,
   // the constructor id is a per-class constant supplied at creation time.
   public void createIdrisConstructorClassTypedWithIfaces(String newClassName, Object isStringConstructor,
@@ -1088,39 +1074,7 @@ public final class Assembler {
       get.visitEnd();
     }
 
-    // Guarded readers of the primitive slots, for a pattern match that cannot
-    // prove its value to be an instance of this class: `static int $getInt1(Object)`
-    // reads the field of an instance and converts the boxed property of any
-    // other carrier of the constructor (the untyped class, a class of the runtime).
-    for (int i = 0; i < fieldDescriptors.size(); i++) {
-      String d = fieldDescriptors.get(i);
-      String conversion = guardedReaderConversion(d);
-      if (conversion == null) {
-        continue;
-      }
-      var read = constructorClassWriter.visitMethod(ACC_PUBLIC + ACC_STATIC,
-        "$" + TypedAccessors.accessorNameFor(d, i), "(Ljava/lang/Object;)" + d, null, null);
-      read.visitCode();
-      var other = new Label();
-      read.visitVarInsn(ALOAD, 0);
-      read.visitTypeInsn(INSTANCEOF, newClassName);
-      read.visitJumpInsn(IFEQ, other);
-      read.visitVarInsn(ALOAD, 0);
-      read.visitTypeInsn(CHECKCAST, newClassName);
-      read.visitFieldInsn(GETFIELD, newClassName, "property" + i, d);
-      read.visitInsn(TypedAccessors.returnOpcodeFor(d));
-      read.visitLabel(other);
-      read.visitVarInsn(ALOAD, 0);
-      read.visitTypeInsn(CHECKCAST, "io/github/mmhelloworld/idrisjvm/runtime/IdrisObject");
-      read.visitLdcInsn(i);
-      read.visitMethodInsn(INVOKEINTERFACE, "io/github/mmhelloworld/idrisjvm/runtime/IdrisObject", "getProperty",
-        "(I)Ljava/lang/Object;", true);
-      read.visitMethodInsn(INVOKESTATIC, "io/github/mmhelloworld/idrisjvm/runtime/Conversion", conversion,
-        "(Ljava/lang/Object;)" + d, false);
-      read.visitInsn(TypedAccessors.returnOpcodeFor(d));
-      read.visitMaxs(-1, -1);
-      read.visitEnd();
-    }
+    TypedAccessors.visitGuardedReaders(constructorClassWriter, newClassName, fieldDescriptors);
 
     // IdrisObject conformance: getProperty(I)Object boxes primitive slots so
     // generic code that reaches the spec via `IdrisObject` (e.g. a function

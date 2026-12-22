@@ -1,17 +1,22 @@
 package io.github.mmhelloworld.idrisjvm.assembler;
 
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 
 import java.util.List;
 
 import static org.objectweb.asm.Opcodes.ACC_PUBLIC;
+import static org.objectweb.asm.Opcodes.ACC_STATIC;
 import static org.objectweb.asm.Opcodes.ALOAD;
 import static org.objectweb.asm.Opcodes.ARETURN;
 import static org.objectweb.asm.Opcodes.CHECKCAST;
 import static org.objectweb.asm.Opcodes.DRETURN;
 import static org.objectweb.asm.Opcodes.FRETURN;
 import static org.objectweb.asm.Opcodes.GETFIELD;
+import static org.objectweb.asm.Opcodes.IFEQ;
+import static org.objectweb.asm.Opcodes.INSTANCEOF;
+import static org.objectweb.asm.Opcodes.INVOKEINTERFACE;
 import static org.objectweb.asm.Opcodes.INVOKESTATIC;
 import static org.objectweb.asm.Opcodes.IRETURN;
 import static org.objectweb.asm.Opcodes.LRETURN;
@@ -167,6 +172,56 @@ final class TypedAccessors {
         // reference type: already an Object — nothing to do
         break;
     }
+  }
+
+  // Guarded readers of the primitive slots, for a pattern match that cannot
+  // prove its value to be an instance of this class: `static int $getInt1(Object)`
+  // reads the field of an instance and converts the boxed property of any
+  // other carrier of the constructor (the untyped class, a class of the runtime).
+  static void visitGuardedReaders(ClassWriter classWriter, String className, List<String> fieldDescriptors) {
+    for (int i = 0; i < fieldDescriptors.size(); i++) {
+      String d = fieldDescriptors.get(i);
+      String conversion = guardedReaderConversion(d);
+      if (conversion == null) {
+        continue;
+      }
+      var read = classWriter.visitMethod(ACC_PUBLIC + ACC_STATIC,
+        "$" + accessorNameFor(d, i), "(Ljava/lang/Object;)" + d, null, null);
+      read.visitCode();
+      var other = new Label();
+      read.visitVarInsn(ALOAD, 0);
+      read.visitTypeInsn(INSTANCEOF, className);
+      read.visitJumpInsn(IFEQ, other);
+      read.visitVarInsn(ALOAD, 0);
+      read.visitTypeInsn(CHECKCAST, className);
+      read.visitFieldInsn(GETFIELD, className, "property" + i, d);
+      read.visitInsn(returnOpcodeFor(d));
+      read.visitLabel(other);
+      read.visitVarInsn(ALOAD, 0);
+      read.visitTypeInsn(CHECKCAST, "io/github/mmhelloworld/idrisjvm/runtime/IdrisObject");
+      read.visitLdcInsn(i);
+      read.visitMethodInsn(INVOKEINTERFACE, "io/github/mmhelloworld/idrisjvm/runtime/IdrisObject", "getProperty",
+        "(I)Ljava/lang/Object;", true);
+      read.visitMethodInsn(INVOKESTATIC, "io/github/mmhelloworld/idrisjvm/runtime/Conversion", conversion,
+        "(Ljava/lang/Object;)" + d, false);
+      read.visitInsn(returnOpcodeFor(d));
+      read.visitMaxs(-1, -1);
+      read.visitEnd();
+    }
+  }
+
+  private static String guardedReaderConversion(String descriptor) {
+    return switch (descriptor) {
+      case "I" -> "toInt";
+      case "J" -> "toLong";
+      case "D" -> "toDouble";
+      case "C" -> "toChar";
+      case "Z" -> "toBoolean";
+      case "B" -> "toByte";
+      case "S" -> "toShort";
+      case "F" -> "toFloat";
+      default -> null;
+    };
   }
 
 }

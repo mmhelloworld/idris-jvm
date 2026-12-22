@@ -135,6 +135,33 @@ recorded before each run and runs starting above load 10 are flagged
 - Every run is a clean build (`rm -rf build` inside the workload copy);
   TTCs are never reused across runs or binaries.
 
+## Full builds: typechecking and code generation
+
+```sh
+./profiling/build-compare.sh                  # 2 interleaved rounds
+./profiling/build-compare.sh -r 3 -j 4 -s -l after-my-change
+```
+
+Each compiler runs `--build idris2.ipkg` on a pristine copy of its own sources:
+Chez builds the upstream commit of the reference, the JVM compiler builds
+`HEAD`. One line per run has the typecheck time, the code generation time
+(everything after the last module is typechecked), the total and the CPU time.
+`summary.md` in the results directory has the fastest run of each side and the
+JVM times relative to Chez.
+
+The two do not compile the same thing: this fork has about a dozen modules more,
+the JVM backend. `-s` adds a typecheck of the upstream sources by the JVM
+compiler, for a typecheck figure on the same input. `-j` sets `--jobs` for the
+JVM compiler. It needs a reference made by the current `setup-chez.sh`, which
+also installs the support files that Chez code generation reads; running the
+script again adds them to an older reference without bootstrapping again.
+
+The `Performance` workflow (`.github/workflows/performance.yml`) does all of
+this on GitHub: it builds the Chez reference, builds the JVM compiler twice,
+runs this script and puts the summary on the page of the workflow run. It runs
+on pushes to `main` that touch the compiler, and on demand. The runners are
+shared machines, so compare the ratio and not the seconds.
+
 ## Stage-1 vs stage-2: what are you measuring?
 
 A compiler built by the released boot (stage-1) *contains* your codegen
@@ -228,6 +255,7 @@ Prelude fold bodies) so the answer is the elaborator-level driver; pass
 | `typecheck-workload.sh` | pristine source copy for the typecheck workload |
 | `typecheck-time.sh` | time one clean typecheck run |
 | `typecheck-compare.sh` | interleaved chez/jvm timing rounds |
+| `build-compare.sh` | interleaved chez/jvm full builds, typecheck and codegen split |
 | `profile-typecheck.sh` | JFR profile + cpu/alloc reports |
 | `alloc_report.py` | allocation aggregation (stdin: `jfr print` output) |
 | `callers.py` | caller attribution for a hot method |

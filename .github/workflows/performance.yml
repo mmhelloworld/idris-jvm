@@ -1,0 +1,117 @@
+name: Performance
+# Times the JVM compiler and a Chez compiler of the same upstream commit, each
+# building itself, and reports typechecking and code generation separately.
+# The runners are shared machines: read the ratio between the two compilers,
+# which ran in turns on one machine, and not the seconds.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: 'Number of (Chez, JVM) pairs of builds'
+        default: '2'
+      jobs:
+        description: 'Typecheck workers of the JVM compiler (--jobs)'
+        default: '1'
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'libs/**'
+      - 'idris-jvm-*/**'
+      - 'profiling/**'
+      - '.github/workflows/performance.yml'
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PREVIOUS_VERSION: 0.8.7
+  SCHEME: chezscheme
+
+jobs:
+  compare-with-chez:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # The Chez compiler is built from the upstream commit merged into
+          # this one, which takes the history to find
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'adopt'
+          cache: 'maven'
+
+      - name: Install Chez Scheme
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y chezscheme libgmp-dev
+
+      - name: Build the Chez compiler from upstream
+        run: |
+          git remote add upstream https://github.com/idris-lang/Idris2.git
+          git fetch --no-tags upstream main
+          ./profiling/setup-chez.sh
+
+      - name: Download previous version
+        run: |
+          mvn dependency:copy "-Dartifact=io.github.mmhelloworld:idris-jvm-compiler:$PREVIOUS_VERSION:zip" -DoutputDirectory=. -U
+          unzip -q idris-jvm-compiler-*.zip -d "$HOME/bin"
+          rm idris-jvm-compiler-*.zip
+          echo "$HOME/bin/idris2-$PREVIOUS_VERSION/exec" >> "$GITHUB_PATH"
+          echo "IDRIS2_PREFIX=$HOME/bin/idris2-$PREVIOUS_VERSION/env" >> "$GITHUB_ENV"
+          echo "PREFIX=$HOME/bin/idris2-$PREVIOUS_VERSION/env" >> "$GITHUB_ENV"
+
+      - name: Build with the previous version
+        run: mvn -B package -DskipTests
+
+      - name: Use the new version
+        run: |
+          NEW_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
+          unzip -q "idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$HOME/bin/stage1"
+          echo "$HOME/bin/stage1/idris2-$NEW_VERSION/exec" >> "$GITHUB_PATH"
+          echo "IDRIS2_PREFIX=$HOME/bin/stage1/idris2-$NEW_VERSION/env" >> "$GITHUB_ENV"
+          echo "PREFIX=$HOME/bin/stage1/idris2-$NEW_VERSION/env" >> "$GITHUB_ENV"
+          echo "NEW_VERSION=$NEW_VERSION" >> "$GITHUB_ENV"
+
+      # The compiler that is timed has to be compiled by its own backend, or
+      # changes to the generated code do not show
+      - name: Build with the new version
+        run: |
+          mvn -B clean package -DskipTests
+          unzip -q "idris-jvm-compiler/target/idris2-$NEW_VERSION.zip" -d "$HOME/bin/stage2"
+
+      - name: Time the builds
+        env:
+          ROUNDS: ${{ inputs.rounds || '2' }}
+          JOBS: ${{ inputs.jobs || '1' }}
+        run: |
+          export JVM_IDRIS2="$HOME/bin/stage2/idris2-$NEW_VERSION/exec/idris2"
+          export JVM_PREFIX="$HOME/bin/stage2/idris2-$NEW_VERSION/env"
+          ./profiling/build-compare.sh -r "$ROUNDS" -j "$JOBS" -s -l ci
+          {
+            echo "## Full build, JVM against Chez"
+            echo
+            cat profiling/results/*-build-compare-ci/summary.md
+            echo
+            echo '```'
+            grep -v '^#' profiling/results/*-build-compare-ci/compare.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: build-compare
+          path: |
+            profiling/results/
+            profiling/workloads/*/last-run.log
+          if-no-files-found: ignore

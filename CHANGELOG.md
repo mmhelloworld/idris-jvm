@@ -4,6 +4,67 @@ This CHANGELOG describes the history of already-released versions.  Please see
 [CHANGELOG_NEXT](./CHANGELOG_NEXT.md) for changes merged into the main branch
 but not yet released.
 
+## v0.8.8
+### Compiler changes
+
+* Merged upstream Idris 2 `main` up to
+  [7727b3047a](https://github.com/idris-lang/Idris2/commit/7727b3047a). The
+  upstream changes are in [CHANGELOG_NEXT](./CHANGELOG_NEXT.md).
+
+* Typechecking is faster on one thread, most of all when the compiler runs on
+  the JVM: full names are looked up in the context by hash, names are compared
+  without going through the trampoline, the directories for imports are worked
+  out once per import, the fixities of an import are merged in one pass, and
+  reading TTC files and recording source positions are cheaper.
+
+### Building/Packaging changes
+
+* New option `--jobs <n>` (`-j <n>`) typechecks up to `n` modules in parallel
+  when the compiler runs on the JVM, for example
+  `idris2 -j 4 --build package.ipkg`. The environment variable
+  `IDRIS2_BUILD_JOBS` does the same, and the option takes priority. The output
+  and the TTC files are the same as those of a serial build. This is
+  experimental, so the default is 1. IDE mode always uses one thread.
+
+* Releases are built by the released compiler itself, so that they have its
+  own improvements to the generated code.
+
+### JVM backend changes
+
+* Pattern matching reads the constructor from a field instead of calling a
+  method when the generated classes are for Java 26 or later, which made the
+  compiler build itself about 8% faster with 4 workers. Classes are for the
+  Java version that the compiler runs on, unless `IDRIS_JVM_TARGET_VERSION`
+  says otherwise, and code for earlier versions is the same as before: their
+  JIT compiler can read a wrong value from such a field
+  ([JDK-8327963](https://bugs.openjdk.org/browse/JDK-8327963)).
+  To compile on Java 26 for an older Java, set `IDRIS_JVM_TARGET_VERSION`, for
+  example to `21`.
+* The compiler builds itself on one thread in about three quarters of the
+  time that it took before these changes, and is now about as fast at it as
+  the Chez-hosted compiler is at building itself. See `profiling/README.md` for
+  how this is measured; the `Performance` workflow runs the comparison.
+  With `--jobs 4` it builds itself in a little under 60% of the time Chez takes,
+  and in about half with the build for Java 26.
+* Short chains of mutual tail calls run as direct calls and fall back to the
+  trampoline only at depth 32. A pair of mutually tail-recursive functions,
+  such as a function and its case block, becomes one loop.
+* Constructor fields that are declared with a primitive type are stored
+  unboxed, and pattern matches read them unboxed.
+* Functions that return `IO` or a similar function type keep the declared
+  types of their parameters, and private type synonyms such as `Key = Int` are
+  seen through, so that more values stay unboxed.
+* Code generation is faster: it reuses inferred types between its passes and
+  infers again only the functions that a change can affect.
+* Copying between buffers copies in bulk.
+* Releases have a second download, `idris2-<version>-java26.zip`, with the
+  compiler built for Java 26. It needs Java 26 or later.
+* The compiler runs on Java versions that are newer than the ASM library it
+  uses knows about, and ASM is updated to 9.11.1.
+* Launchers of executables pass `--enable-native-access=ALL-UNNAMED` to Java.
+  Without it, Java 24 and later print a warning about the terminal library
+  whenever the compiler starts, and a future version will refuse the access.
+
 ## v0.8.7
 ### Compiler changes
 

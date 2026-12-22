@@ -21,6 +21,12 @@ on:
       - 'idris-jvm-*/**'
       - 'profiling/**'
       - '.github/workflows/performance.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'profiling/**'
+      - '.github/workflows/performance.yml'
 
 concurrency:
   group: performance-${{ github.ref }}

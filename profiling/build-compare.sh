@@ -67,6 +67,11 @@ if ! git -C "$REPO_ROOT" merge-base --is-ancestor "$CHEZ_SHA" HEAD; then
   echo "warning: the chez reference (${CHEZ_SHA:0:9}) is not merged into HEAD, so the frontends differ." >&2
 fi
 
+# Older compilers have no --jobs, so pass it only when asked for
+JOBS_FLAG=""
+[ "$JOBS" = 1 ] || JOBS_FLAG="--jobs $JOBS"
+
+JVM_VERSION="$("$JVM_IDRIS2" --version 2>&1 | head -1)"
 TS="$(date +%Y%m%d-%H%M%S)"
 RUN_DIR="$SCRIPT_DIR/results/$TS-$(git -C "$REPO_ROOT" rev-parse --short HEAD)-build-compare${LABEL:+-$LABEL}"
 mkdir -p "$RUN_DIR"
@@ -95,6 +100,7 @@ with open("last-run.log", "w") as log:
     status = subprocess.call(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
 total = time.time() - start
 if status != 0:
+    sys.stderr.write("".join(open("last-run.log", errors="replace").readlines()[-15:]))
     sys.exit("%s FAILED (exit %d), see %s/last-run.log" % (label, status, os.getcwd()))
 # Typechecking ends when the last module is written. The output of the
 # compiler cannot tell: Chez holds it back when it goes to a file.
@@ -110,7 +116,7 @@ echo "Interleaved build comparison, $ROUNDS round(s). Results: $RUN_DIR"
 {
   echo "# repo=$REPO_SHA chez-ref=$CHEZ_SHA rounds=$ROUNDS jvm-jobs=$JOBS date=$TS"
   echo "# source files: chez $(modules "$WL/build-chez"), jvm $(modules "$WL/build-jvm")"
-  echo "# jvm: $("$JVM_IDRIS2" --version 2>&1 | head -1), $(java -version 2>&1 | head -1)"
+  echo "# jvm: $JVM_VERSION, $(java -version 2>&1 | head -1)"
   echo "# chez: $(env -u IDRIS2_PREFIX "$CHEZ_IDRIS2" --version 2>&1 | head -1)"
   for i in $(seq 1 "$ROUNDS"); do
     for side in chez jvm ${SAME_INPUT:+jvm-same}; do
@@ -125,11 +131,11 @@ echo "Interleaved build comparison, $ROUNDS round(s). Results: $RUN_DIR"
         jvm)
           OUT="$(run_timed "jvm-$i" "$WL/build-jvm" \
                  env -u IDRIS2_INC_CGS -u IDRIS2_PATH -u IDRIS2_CG ${JVM_PREFIX:+IDRIS2_PREFIX="$JVM_PREFIX"} \
-                 $AWAKE "$JVM_IDRIS2" --jobs "$JOBS" --build idris2.ipkg)" || exit 1 ;;
+                 $AWAKE "$JVM_IDRIS2" $JOBS_FLAG --build idris2.ipkg)" || exit 1 ;;
         jvm-same)
           OUT="$(run_timed "jvm-same-$i" "$WL/jvm" \
                  env -u IDRIS2_INC_CGS -u IDRIS2_PATH -u IDRIS2_CG ${JVM_PREFIX:+IDRIS2_PREFIX="$JVM_PREFIX"} \
-                 $AWAKE "$JVM_IDRIS2" --jobs "$JOBS" --typecheck idris2.ipkg)" || exit 1 ;;
+                 $AWAKE "$JVM_IDRIS2" $JOBS_FLAG --typecheck idris2.ipkg)" || exit 1 ;;
       esac
       echo "$OUT  load $L$FLAG"
     done

@@ -159,7 +159,8 @@ script again adds them to an older reference without bootstrapping again.
 The `Performance` workflow (`.github/workflows/performance.yml`) does all of
 this on GitHub: it builds the Chez reference, builds the JVM compiler twice,
 runs this script and puts the summary on the page of the workflow run. It runs
-on pushes to `main` that touch the compiler, and on demand. The runners are
+on pushes to `main` that touch the compiler, on pull requests that change the
+workflow or these scripts, and on demand. The runners are
 shared machines, so compare the ratio and not the seconds.
 
 ## Stage-1 vs stage-2: what are you measuring?

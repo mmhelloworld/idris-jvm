@@ -52,6 +52,8 @@ JVM_IDRIS2="${JVM_IDRIS2:-$REPO_ROOT/build/exec/idris2}"
 LOAD_WARN="${LOAD_WARN:-10}"
 
 CHEZ_IDRIS2="$CHEZ_REF_DIR/build/exec/idris2"
+# the builds run in other directories, so a relative path would not be found
+case "$JVM_IDRIS2" in /*) ;; *) JVM_IDRIS2="$PWD/$JVM_IDRIS2" ;; esac
 [ -x "$JVM_IDRIS2" ] || { echo "error: JVM compiler not found at $JVM_IDRIS2" >&2; exit 1; }
 [ -x "$CHEZ_IDRIS2" ] || { echo "error: chez reference not found at $CHEZ_IDRIS2 (run ./profiling/setup-chez.sh)" >&2; exit 1; }
 

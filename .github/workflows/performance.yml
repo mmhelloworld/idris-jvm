@@ -34,7 +34,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PREVIOUS_VERSION: 0.8.7
+  PREVIOUS_VERSION: 0.8.8
   SCHEME: chezscheme
 
 jobs:

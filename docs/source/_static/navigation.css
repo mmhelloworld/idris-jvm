@@ -20,3 +20,14 @@
 .wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a:hover {
   color: #ffffff;
 }
+
+/* Page titles, the level below the blue section captions, in a colour of
+   their own so that they stand out from the sections listed under them.
+   The current page keeps the theme's dark text on its light background. */
+.wy-menu-vertical li.toctree-l1:not(.current) > a {
+  color: #f2c97d;
+}
+
+.wy-menu-vertical li.toctree-l1:not(.current) > a:hover {
+  color: #ffe2a8;
+}

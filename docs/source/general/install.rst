@@ -8,4 +8,4 @@ Install
   * Extract the archive and add ``idris2`` launcher script directory ``<EXTRACTED_DIRECTORY_ROOT>/exec`` to ``PATH``.
   * Create an environment variable ``IDRIS2_PREFIX`` pointing to ``<EXTRACTED_DIRECTORY_ROOT>/env``
 
-For editor support, see :ref:`general-ide-support`.
+For editor support, see the :ref:`IntelliJ IDEA plugin <general-ide-support>`.

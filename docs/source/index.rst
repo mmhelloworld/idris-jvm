@@ -18,6 +18,7 @@ compiled with JVM backend so the compiler itself is self hosting and runs on Jav
 
    general/index
    general/install
+   general/ide-support
    general/hello-world-compile-run
 
 .. toctree::

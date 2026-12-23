@@ -1,0 +1,10 @@
+/* Always show the sections of every page in the sidebar, one level below the
+   page titles. Deeper levels still open with the page they belong to. */
+.wy-menu-vertical li.toctree-l1 > ul {
+  display: block;
+}
+
+/* The toggle of a page title has nothing left to open or close */
+.wy-menu-vertical li.toctree-l1 > a > button.toctree-expand {
+  display: none;
+}

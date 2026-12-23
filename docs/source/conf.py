@@ -22,4 +22,8 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_theme = "sphinx_rtd_theme"
-html_theme_options = {'navigation_depth': 5, 'display_version': True}
+# The sidebar has every page's sections, not only those of the current page,
+# and navigation.css keeps the first level of them open
+html_theme_options = {'navigation_depth': 5, 'display_version': True, 'collapse_navigation': False}
+html_static_path = ['_static']
+html_css_files = ['navigation.css']

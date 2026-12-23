@@ -21,44 +21,59 @@ Consider this Idris function, for example, where it calls itself as well as anot
 
 Decompiled Java code
 --------------------
-The JVM bytecode for this function will have a loop and trampoline as we can see in the following decompiled code.
-Here the last `default` block has `TcContinue` constructor in one branch and overwrites argument value in the
-other branch for next iteration.
+``isEven`` and ``isOdd`` are a pair, so ``isEven`` is fused into ``isOdd`` and every tail call of the two functions
+ends up as an iteration of one loop, as we can see in the following decompiled code. The first assignment to ``arg``
+is the self tail call of ``isOdd``. The second one, of ``$fused0$k$0``, is the call of ``isEven`` and its call back to
+``isOdd`` together.
 
 .. code-block:: java
 
-  public static Object isOdd$tc2(Object arg$0) {
+  public static int isOdd(Object arg) {
       while(true) {
-          BigInteger constantCaseExpr0 = (BigInteger)arg$0;
           int hashCodePosition1 = -1;
-          switch (constantCaseExpr0.hashCode()) {
+          switch (IdrisInteger.hash(arg)) {
               case 0:
-                  if (constantCaseExpr0.equals(BigInteger.ZERO)) {
+                  if (IdrisInteger.equals(arg, 0L) != 0) {
                       hashCodePosition1 = 0;
                   }
               default:
-                  switch (hashCodePosition1) {
-                      case 0:
-                          return new TcDone(0, 0);
-                      default:
-                          Object e$0 = ((BigInteger)arg$0).subtract(BigInteger.ONE);
-                          BigInteger constantCaseExpr2 = (BigInteger)e$0;
-                          int hashCodePosition3 = -1;
-                          switch (constantCaseExpr2.hashCode()) {
-                              case 0:
-                                  if (constantCaseExpr2.equals(BigInteger.ZERO)) {
-                                      hashCodePosition3 = 0;
-                                  }
-                              default:
-                                  switch (hashCodePosition3) {
-                                      case 0:
-                                          return new TcContinue_1(1, e$0);
-                                      default:
-                                          Object e$1 = ((BigInteger)e$0).subtract(BigInteger.ONE);
-                                          arg$0 = e$1;
-                                  }
-                          }
+                  if (hashCodePosition1 != 0) {
+                      Object e = IdrisInteger.subtract(arg, 1L);
+                      int hashCodePosition3 = -1;
+                      switch (IdrisInteger.hash(e)) {
+                          case 0:
+                              if (IdrisInteger.equals(e, 0L) != 0) {
+                                  hashCodePosition3 = 0;
+                              }
+                          default:
+                              if (hashCodePosition3 != 0) {
+                                  Object k = IdrisInteger.subtract(e, 1L);
+                                  arg = k;
+                                  continue;
+                              }
+
+                              int hashCodePosition5 = -1;
+                              switch (IdrisInteger.hash(e)) {
+                                  case 0:
+                                      if (IdrisInteger.equals(e, 0L) != 0) {
+                                          hashCodePosition5 = 0;
+                                      }
+                                  default:
+                                      if (hashCodePosition5 != 0) {
+                                          Object $fused0$k$0 = IdrisInteger.subtract(e, 1L);
+                                          arg = $fused0$k$0;
+                                          continue;
+                                      }
+
+                                      return 1;
+                              }
+                      }
                   }
+
+                  return 0;
           }
       }
   }
+
+In a group of three or more functions, a self tail call is a loop in the same way and the calls to the other functions
+are the bounded direct calls shown in :ref:`tail-call-optimization-mutual-tail-recursion`.

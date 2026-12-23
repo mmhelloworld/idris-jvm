@@ -35,4 +35,5 @@ compiled with JVM backend so the compiler itself is self hosting and runs on Jav
 
    ffi/index
    ffi/calling-java-from-idris
+   ffi/generating-bindings
    ffi/calling-idris-from-java

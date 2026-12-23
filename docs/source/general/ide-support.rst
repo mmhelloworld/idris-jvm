@@ -155,8 +155,7 @@ one.
   of the project, is compiled by the project's compiler and run in the program that is being debugged, so an
   expression with effects really performs them.
 
-The `debugging guide <https://github.com/mmhelloworld/idris-intellij/blob/main/docs/DEBUGGING.md>`_ of the plugin has
-the details and the current limitations.
+See :ref:`general-debugging` for the details and the current limitations.
 
 Limitations
 -----------

@@ -10,6 +10,8 @@ Welcome to Idris JVM's documentation!
 bytecode enabling Idris programs to be run on the JVM. Idris JVM backend is written in Idris and
 compiled with JVM backend so the compiler itself is self hosting and runs on Java 21 or above.
 
+What each release changed is in the `change log <https://github.com/mmhelloworld/idris-jvm/blob/main/CHANGELOG.md>`_.
+
 .. _Idris 2: https://idris2.readthedocs.io/en/latest/index.html
 
 .. toctree::
@@ -19,12 +21,18 @@ compiled with JVM backend so the compiler itself is self hosting and runs on Jav
    general/index
    general/install
    general/hello-world-compile-run
+   general/building-projects
+   general/maven
+   general/performance
+   general/troubleshooting
+   general/building-from-source
 
 .. toctree::
    :caption: IDE Support
    :maxdepth: 4
 
    general/ide-support
+   general/debugging
 
 .. toctree::
    :caption: Tail Call Optimization

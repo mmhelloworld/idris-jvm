@@ -6,6 +6,7 @@ Idris 2 for JVM
 
 ## Install
 
+* Install Java 21 or later.
 * Download the latest Idris 2 JVM release from [Github releases](https://github.com/mmhelloworld/idris-jvm/releases/latest). If you prefer Maven, Idris compiler is available in
   Maven central from [here](https://central.sonatype.com/artifact/io.github.mmhelloworld/idris-jvm-compiler).
 * Extract the archive and add `idris2` launcher script directory `<EXTRACTED_DIRECTORY_ROOT>/exec` to PATH.
@@ -60,6 +61,18 @@ executable from this repository, so make sure it is installed (see [Install](#in
 % build/exec/main
 ["3", "+", "7", "/", "2"]
 ```
+
+## Features
+
+* Self-hosting compiler that runs on Java 21 or later and builds itself about as fast as the Chez-hosted compiler.
+  A second download of each release, built for Java 26, is faster still.
+* Tail calls that don't grow the stack, for self and mutual recursion.
+* Java interoperability in both directions. Bindings for Java classes are generated from the classes named in the
+  package file (`jvmimports`), and Idris functions and types can be exported to Java.
+* Parallel typechecking of packages with `--jobs <n>` (experimental).
+* Editing, running and debugging in IntelliJ IDEA.
+
+See the documentation below for each of these.
 
 ## Documentation
 * [Idris JVM documentation](https://idris-jvm.readthedocs.io/en/latest/)

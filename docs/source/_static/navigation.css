@@ -8,3 +8,15 @@
 .wy-menu-vertical li.toctree-l1 > a > button.toctree-expand {
   display: none;
 }
+
+/* The theme colours section links for the light background of the current
+   page. Under any other page they are on the dark sidebar, so give them a
+   light colour there, and the indent that the current page's sections have. */
+.wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a {
+  color: #c9c9c9;
+  padding-left: 2.427em;
+}
+
+.wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a:hover {
+  color: #ffffff;
+}

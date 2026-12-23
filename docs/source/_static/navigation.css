@@ -9,18 +9,6 @@
   display: none;
 }
 
-/* The theme colours section links for the light background of the current
-   page. Under any other page they are on the dark sidebar, so give them a
-   light colour there, and the indent that the current page's sections have. */
-.wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a {
-  color: #c9c9c9;
-  padding-left: 2.427em;
-}
-
-.wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a:hover {
-  color: #ffffff;
-}
-
 /* Page titles, the level below the blue section captions, in a colour of
    their own so that they stand out from the sections listed under them.
    The current page keeps the theme's dark text on its light background. */
@@ -30,4 +18,16 @@
 
 .wy-menu-vertical li.toctree-l1:not(.current) > a:hover {
   color: #ffe2a8;
+}
+
+/* The theme colours section links for the light background of the current
+   page. Under any other page they are on the dark sidebar, so give them a
+   light colour there, and the indent that the current page's sections have. */
+.wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a {
+  color: #c9c9c9;
+  padding-left: 2.427em;
+}
+
+.wy-menu-vertical li.toctree-l1:not(.current) li.toctree-l2 > a:hover {
+  color: #fff;
 }

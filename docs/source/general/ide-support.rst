@@ -1,7 +1,7 @@
 .. _general-ide-support:
 
-IDE Support
-===========
+IntelliJ IDEA Plugin
+====================
 
 The `Idris 2 (JVM) plugin for IntelliJ IDEA <https://plugins.jetbrains.com/plugin/32261-idris-2-jvm>`_ provides editor
 support backed by this compiler. It talks to the compiler's IDE mode, so what the editor shows is what the compiler

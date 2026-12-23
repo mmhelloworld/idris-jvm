@@ -143,6 +143,14 @@ should target this file (`CHANGELOG_NEXT`).
 
 #### JVM Backend
 
+* Options in `JAVA_OPTS` now take effect when they repeat one that the launcher
+  of a compiled program, or of the compiler, sets itself: the stack size, the
+  heap sizes and the garbage collector, for example
+  `JAVA_OPTS="-Xss16m -Xmx1g -XX:+UseG1GC"`. The launchers put `JAVA_OPTS` after
+  their own options, and leave out their heap sizes or their garbage collector
+  when `JAVA_OPTS` has one. Before, their own stack and heap sizes always won,
+  and choosing another garbage collector stopped the JVM from starting.
+
 * Pattern matching reads the constructor from a field instead of calling a
   method when the generated classes are for Java 26 or later, which made the
   compiler build itself about 8% faster with 4 workers. Classes are for the

@@ -14,7 +14,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.jar.JarOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.AbstractMap.SimpleEntry;
@@ -27,14 +26,9 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static io.github.mmhelloworld.idrisjvm.runtime.Conversion.intToBoolean;
-import static io.github.mmhelloworld.idrisjvm.runtime.IdrisSystem.getOsName;
 import static java.lang.String.format;
-import static java.lang.System.lineSeparator;
-import static java.nio.charset.StandardCharsets.UTF_8;
-import static java.nio.file.Files.setPosixFilePermissions;
 import static java.util.Objects.requireNonNull;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toList;
@@ -187,9 +181,6 @@ public final class Assembler {
 
   private static final String IDRIS_CONSTRUCTOR_CLASS =
     "io/github/mmhelloworld/idrisjvm/runtime/IdrisConstructor";
-  // The terminal library calls native code, which newer Java versions warn about and are going to refuse
-  // without this option
-  private static final String NATIVE_ACCESS_OPTION = "--enable-native-access=ALL-UNNAMED";
   private static final int OLDEST_TARGET_JAVA_VERSION = 8;
   // The class file version of Java 8 is 52
   private static final int CLASS_VERSION_OFFSET = 44;
@@ -232,8 +223,7 @@ public final class Assembler {
     String javaOptsProp = System.getProperty("JAVA_OPTS", System.getenv("JAVA_OPTS"));
     String javaOpts = javaOptsProp == null ? "-Xss8m -Xms2g -Xmx3g" : javaOptsProp;
     createClassesJar(directoryName, fileName);
-    createPosixExecutable(directoryName, fileName, mainClass, javaOpts);
-    createWindowsExecutable(directoryName, fileName, mainClass, javaOpts);
+    Launcher.write(directoryName, fileName, mainClass, javaOpts);
   }
 
   // CDS (-XX:SharedArchiveFile) refuses any non-empty directory on the classpath, so the launchers
@@ -273,63 +263,6 @@ public final class Assembler {
     // Class file versions have gone up by one with each Java version, so this
     // also covers versions that are newer than the ASM library
     return javaVersion + CLASS_VERSION_OFFSET;
-  }
-
-  private static void createWindowsExecutable(String directoryName, String fileName, String mainClass,
-                                              String javaOpts) throws IOException {
-    var exe = new File(directoryName, fileName + ".bat");
-    var batHeader = "@echo off";
-    var setAppDir = "set \"APP_DIR=%~dp0" + fileName + "_app\"";
-    // Build the classpath into a variable so IDRIS2_JVM_CLASSPATH (project dependency jars resolved by
-    // Maven/Gradle/the IDE) can be appended only when set — avoiding a trailing ';' that would put the
-    // CWD on the classpath. Quote the final -cp value so a %~dp0 install path with spaces survives.
-    // Jars only: a directory entry would prevent CDS archive dumping.
-    var setClasspath = "set \"IDRIS2_CLASSPATH=%APP_DIR%\\*\"";
-    var appendClasspath =
-      "if not \"%IDRIS2_JVM_CLASSPATH%\"==\"\" set \"IDRIS2_CLASSPATH=%IDRIS2_CLASSPATH%;%IDRIS2_JVM_CLASSPATH%\"";
-    // CDS only applies when the classpath is exactly the app jars: an IDRIS2_JVM_CLASSPATH entry
-    // pointing at a class directory would make every run fail the archive dump, noisily.
-    var clearCdsOpts = "set \"CDS_OPTS=\"";
-    var setCdsOpts = "if \"%IDRIS2_JVM_CLASSPATH%\"==\"\" set \"CDS_OPTS=-Xlog:cds*=off -XX:+AutoCreateSharedArchive"
-      + " -XX:SharedArchiveFile=%APP_DIR%\\" + fileName + ".jsa\"";
-    var javaCommand = Stream.of("java", "-XX:+UseParallelGC", NATIVE_ACCESS_OPTION, "%CDS_OPTS%", "%JAVA_OPTS%", javaOpts,
-        "-cp", "\"%IDRIS2_CLASSPATH%\"", mainClass, "%*")
-      .filter(Assembler::isNotNullOrEmpty)
-      .collect(joining(" "));
-    Files.write(exe.toPath(), createExecutableFileContent(batHeader, setAppDir, setClasspath, appendClasspath,
-      clearCdsOpts, setCdsOpts, javaCommand));
-  }
-
-  private static void createPosixExecutable(String directoryName, String fileName, String mainClass, String javaOpts) throws IOException {
-    var shExe = new File(directoryName, fileName);
-    var shHeader = "#!/bin/sh";
-    var setAppDir = "APP_DIR=\"`dirname \"$0\"`/" + fileName + "_app\"";
-    // `${IDRIS2_JVM_CLASSPATH:+:$IDRIS2_JVM_CLASSPATH}` appends `:<value>` only when the env var is
-    // set and non-empty (so no stray trailing ':'), letting a project's dependency jars (resolved by
-    // Maven/Gradle/the IDE) join the runtime classpath without editing the generated launcher.
-    // Jars only: a directory entry would prevent CDS archive dumping.
-    var classpath = "\"$APP_DIR/*${IDRIS2_JVM_CLASSPATH:+:$IDRIS2_JVM_CLASSPATH}\"";
-    // CDS only applies when the classpath is exactly the app jars: an IDRIS2_JVM_CLASSPATH entry
-    // pointing at a class directory would make every run fail the archive dump, noisily.
-    var clearCdsOpts = "CDS_OPTS=\"\"";
-    var setCdsOpts = "[ -n \"$IDRIS2_JVM_CLASSPATH\" ] || CDS_OPTS=\"-Xlog:cds*=off -XX:+AutoCreateSharedArchive"
-      + " -XX:SharedArchiveFile=$APP_DIR/" + fileName + ".jsa\"";
-    var javaCommand = Stream.of("java", "-XX:+UseParallelGC", NATIVE_ACCESS_OPTION, "$CDS_OPTS", "$JAVA_OPTS", javaOpts,
-        "-cp", classpath, mainClass, "\"$@\"")
-      .filter(Assembler::isNotNullOrEmpty)
-      .collect(joining(" "));
-    Files.write(shExe.toPath(), createExecutableFileContent(shHeader, setAppDir, clearCdsOpts, setCdsOpts, javaCommand));
-    if (!"windows".equals(getOsName())) {
-      setPosixFilePermissions(shExe.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"));
-    }
-  }
-
-  private static boolean isNotNullOrEmpty(String value) {
-    return value != null && !value.isEmpty();
-  }
-
-  private static byte[] createExecutableFileContent(String... lines) {
-    return String.join(lineSeparator(), lines).getBytes(UTF_8);
   }
 
   private static Type getType(String typeDescriptor) {

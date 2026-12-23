@@ -23,7 +23,7 @@ of the project.
       <plugin>
         <groupId>io.github.mmhelloworld</groupId>
         <artifactId>idris-maven-plugin</artifactId>
-        <version>0.0.1</version>
+        <version>0.1.0</version>
         <executions>
           <execution>
             <goals>
@@ -47,6 +47,5 @@ The plugin runs ``idris2 --build`` on the package file and copies the classes to
 Idris libraries are published and used as Maven artifacts.
 
 For Java classes of the project's dependencies in ``jvmimports`` (see :ref:`ffi-generating-bindings`), the plugin
-passes the compile classpath of the project to the compiler. This was added to the plugin after version 0.0.1, so
-until the next version is released it needs the plugin built from its source. With 0.0.1, name the jars in
-``jvmclasspath`` of the package file instead.
+passes the compile classpath of the project to the compiler, so the package file doesn't need ``jvmclasspath``. This
+needs version 0.1.0 or later of the plugin.

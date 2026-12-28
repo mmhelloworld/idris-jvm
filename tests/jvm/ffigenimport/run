@@ -1,0 +1,25 @@
+rm -rf build
+
+$1 --no-banner --no-color --console-width 0 -o ffigenimport Main.idr > compile.txt 2>&1 || cat compile.txt
+
+# 1. Each imported class got a module of its own that re-exports its package's bindings.
+if grep -qx 'module Java.Util.ArrayList' build/jvm-ffi/src/Java/Util/ArrayList.idr 2>/dev/null \
+   && grep -qx 'import public Java.Util' build/jvm-ffi/src/Java/Util/ArrayList.idr 2>/dev/null \
+   && grep -qx 'module Java.Util.Base64_Encoder' build/jvm-ffi/src/Java/Util/Base64_Encoder.idr 2>/dev/null; then
+  echo "Import: class modules generated"
+else
+  echo "Import: MISSING"
+fi
+
+# 2. Runtime.
+./build/exec/ffigenimport${IDRIS_EXEC_EXT}
+
+# 3. A name that is neither an Idris module nor a class is still "module not found"; the error
+#    also names the class that was looked for.
+$1 --no-banner --no-color --console-width 0 --check Typo.idr 2>&1
+
+# 4. A method of a class that is not imported: the error says so, and what a string needs.
+#    (In a directory of its own: the sources next to a file are scanned for class imports too.)
+(cd noimport && $1 --no-banner --no-color --console-width 0 --check NoImport.idr 2>&1; rm -rf build)
+
+rm -rf build compile.txt

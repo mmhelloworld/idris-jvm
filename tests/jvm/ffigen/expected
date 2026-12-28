@@ -8,7 +8,13 @@ Typed return: get : ArrayList e -> Int -> io e
 Subtyping: Inherits (ArrayList e) (List e)
 Nullable: HashMap.get : ... -> io (Maybe v)
 Pruned: referenced size kept, unreferenced clear omitted
+Inherited: ArrayList.toString
+Postfix: (.size) for ArrayList and HashMap, none for get
 3
 apple
+[apple, banana, cherry]
+5
+[avocado, apple, banana, cherry, date]
 apple
 veg: Nothing
+1

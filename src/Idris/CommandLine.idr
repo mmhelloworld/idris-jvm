@@ -96,6 +96,8 @@ data CLOpt
   JvmFfiImport (List String) |
    ||| Print the callable member catalog (signatures only) for the given classes, then exit
   JvmFfiList (List String) |
+   ||| Bind the given JVM members (`<class>.<member>`) as pure functions
+  JvmFfiPure (List String) |
    ||| Classpath (jars/dirs) the JVM FFI reflector resolves project classes against
   JvmClasspath String |
    ||| Generate profile data when compiling (backend dependent)
@@ -270,6 +272,9 @@ options = [MkOpt ["--check", "-c"] [] [CheckOnly]
            MkOpt ["--jvm-ffi-list"] [Required "classes"]
               (\cs => [JvmFfiList (forget (split (== ',') cs))])
               (Just $ "List callable members (signatures only) for comma-separated classes, then exit"),
+           MkOpt ["--jvm-ffi-pure"] [Required "members"]
+              (\ms => [JvmFfiPure (forget (split (== ',') ms))])
+              (Just $ "Bind comma-separated JVM members as pure functions (e.g. java/util/Optional.isPresent)"),
            MkOpt ["--jvm-classpath"] [Required "classpath"]
               (\cp => [JvmClasspath cp])
               (Just $ "Classpath (jars/dirs) to resolve project classes for --jvm-ffi-import/--jvm-ffi-list"),

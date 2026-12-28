@@ -143,6 +143,53 @@ should target this file (`CHANGELOG_NEXT`).
 
 #### JVM Backend
 
+* Generated Java bindings now include the public methods a class inherits, so
+  `ArrayList.toString xs`, `ArrayList.stream xs` and `HashMap.getClass m` work
+  although `ArrayList` and `HashMap` do not declare those methods themselves.
+  The methods of superclasses and interfaces come after the class's own, which
+  keep their names, and a generic signature is expressed in the type parameters
+  of the class that inherits it. `--jvm-ffi-list` lists them too.
+
+* A Java class can be imported by name, as in `import Java.Util.ArrayList`. An
+  import that is not an Idris module but names a class on the JVM classpath
+  generates the bindings for that class, so the class no longer has to be listed
+  in `jvmimports` or `--jvm-ffi-import` as well. Both still work. A name that is
+  neither is reported as a module that was not found, together with the class
+  that was looked for.
+
+* `java.lang.String` can be bound like other classes. Its methods take an Idris
+  `String` as the receiver: `"foobar".substring 1 4`.
+
+* Generated Java bindings bind pure methods as plain functions, without `io`:
+  `"foobar".substring 1 4` is a `String` and `Math.sqrt 2` a `Double`. A method
+  is pure when it is marked as free of side effects (`@Pure`, `@SideEffectFree`,
+  `@Contract(pure = true)`, a class annotated `@Immutable` or `@ValueBased`, or
+  a built-in list for `String`, the boxed primitives, `BigInteger`, `BigDecimal`
+  and `Math`) and takes and returns only immutable values. Other methods can be
+  named as pure with `jvmpure` in the package file or `--jvm-ffi-pure`. This
+  changes the type of bindings that were actions before: `!(s.length)` becomes
+  `s.length`.
+
+* An Idris `String` is accepted where a Java method takes a supertype of
+  `java.lang.String`, such as `CharSequence`, once `Java.Lang.String` is
+  imported: `word.contains "oo"`.
+
+* A Java class whose name is reserved in Idris, such as `java.lang.Integer` and
+  `java.lang.Double`, can be bound: its type and namespace are `Integer_` and
+  `Double_`, and it is imported as `Java.Lang.Integer`. Generation failed for
+  these classes before.
+
+* An undefined `receiver.method` in a program that imports Java classes says
+  that the class of the method is not imported and names the imported classes,
+  and that the methods of a string need `import Java.Lang.String`.
+
+* A REPL or IDE session generates the bindings again when a loaded file imports
+  a new class or refers to a member that was not referred to before.
+
+* A method of a generated Java binding can be called with a dot after the
+  receiver, as in `xs.size`, `xs.add "fig"` and `xs.toString`. The class is
+  chosen by the type of the receiver.
+
 * Options in `JAVA_OPTS` now take effect when they repeat one that the launcher
   of a compiled program, or of the compiler, sets itself: the stack size, the
   heap sizes and the garbage collector, for example

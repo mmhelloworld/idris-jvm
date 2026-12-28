@@ -82,6 +82,23 @@ else
   echo "Pruned: NOT DEMAND-DRIVEN"
 fi
 
+# 8. Inherited members: toString comes from AbstractCollection but is generated under ArrayList.
+if grep -qE '^  toString : .*Java.Util.ArrayList e -> io String' $GEN 2>/dev/null; then
+  echo "Inherited: ArrayList.toString"
+else
+  echo "Inherited: MISSING"
+fi
+
+# 9. Postfix twins: a member called as `xs.size` also gets `(.size)`; one that is only called
+#    qualified (`ArrayList.get`) does not.
+if grep -qE '^  \(\.size\) : .*Java.Util.ArrayList e -> io Int' $GEN 2>/dev/null \
+   && grep -qE '^  \(\.size\) : .*Java.Util.HashMap k v -> io Int' $GEN 2>/dev/null \
+   && ! grep -qF '(.get)' $GEN 2>/dev/null; then
+  echo "Postfix: (.size) for ArrayList and HashMap, none for get"
+else
+  echo "Postfix: MISSING"
+fi
+
 # 5. Runtime: build a list, read back a typed element; then a HashMap hit/miss as Maybe.
 ./build/exec/ffigen${IDRIS_EXEC_EXT}
 

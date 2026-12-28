@@ -77,6 +77,7 @@ data DescField  : Type where
   PPostclean    : FC -> String -> DescField
   PJvmImports   : FC -> String -> DescField
   PJvmClasspath : FC -> String -> DescField
+  PJvmPure      : FC -> String -> DescField
 
 field : String -> Rule DescField
 field fname
@@ -100,6 +101,7 @@ field fname
     <|> strField PPostinstall "postinstall"
     <|> strField PJvmImports "jvmimports"
     <|> strField PJvmClasspath "jvmclasspath"
+    <|> strField PJvmPure "jvmpure"
     <|> strField PPreclean "preclean"
     <|> strField PPostclean "postclean"
     <|> do start <- location
@@ -260,6 +262,7 @@ addField (PPreclean fc e)    pkg = pure $ { preclean := Just (fc, e) } pkg
 addField (PPostclean fc e)   pkg = pure $ { postclean := Just (fc, e) } pkg
 addField (PJvmImports fc e)  pkg = pure $ { jvmimports := Just e } pkg
 addField (PJvmClasspath fc e) pkg = pure $ { jvmclasspath := Just e } pkg
+addField (PJvmPure fc e)      pkg = pure $ { jvmpure := Just e } pkg
 
 addFields : {auto c : Ref Ctxt Defs} ->
             {auto s : Ref Syn SyntaxInfo} ->
@@ -508,6 +511,8 @@ generatePkgJvmFfiBindings pkg cliClasses
     = do session <- getSession
          when (jvmClasspath session == "") $
            whenJust (jvmclasspath pkg) $ \cp => setSession ({ jvmClasspath := cp } session)
+         -- the package's pure members, once: an ide-mode session applies the package again
+         updateSession ({ jvmPure $= \ms => nub (ms ++ jvmPureMembers pkg) })
          -- The reference scan is deliberately generous: the listed modules and main, plus every
          -- source under the source directory (an IDE session's working file may be neither).
          -- Over-approximating only emits a spare member; missing one breaks the build.
@@ -1081,6 +1086,7 @@ partitionOpts opts = foldr pOptUpdate (MkPFR [] [] False) opts
     -- (and possibly extra classes) alongside --build/--install
     optType (JvmClasspath _)       = POpt
     optType (JvmFfiImport _)       = POpt
+    optType (JvmFfiPure _)         = POpt
     optType (ConsoleWidth n)       = PIgnore
     optType (Color b)              = PIgnore
     optType NoBanner               = PIgnore

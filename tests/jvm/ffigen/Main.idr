@@ -22,6 +22,15 @@ main = do
   -- get : ArrayList e -> Int -> io e  — returns String here, no Object/cast
   first <- ArrayList.get xs 0
   putStrLn first
+  -- toString is inherited (ArrayList has it from AbstractCollection) and still generated under
+  -- the ArrayList namespace.
+  putStrLn !(ArrayList.toString xs)
+  -- Postfix calls: `xs.member` is the generated `(.member)` twin, chosen by the receiver's type
+  -- (ArrayList and HashMap both have a `size`) and, among overloads, by the arguments.
+  _ <- xs.add "date"
+  xs.add 0 "avocado"
+  printLn !(xs.size)
+  putStrLn !(xs.toString)
 
   -- Null-safety: HashMap.get is a curated JDK nullable method (HashMap <: java.util.Map), so it
   -- is generated as `... -> io (Maybe v)` — a missing key surfaces as `Nothing`, not a raw null.
@@ -33,3 +42,4 @@ main = do
   Nothing <- HashMap.get m "veg"
     | Just _ => putStrLn "unexpected hit"
   putStrLn "veg: Nothing"
+  printLn !(m.size)

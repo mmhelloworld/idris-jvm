@@ -27,6 +27,7 @@ import Idris.IDEMode.CaseSplit
 import Idris.IDEMode.Commands
 import Idris.IDEMode.MakeClause
 import Idris.IDEMode.Holes
+import Idris.JvmFfi
 import Idris.ModTree
 import Idris.Parser
 import Idris.Pretty
@@ -815,6 +816,7 @@ loadMainFile : {auto c : Ref Ctxt Defs} ->
                String -> Core REPLResult
 loadMainFile f
     = do update ROpts { evalResultName := Nothing }
+         refreshJvmFfiBindings f
          modIdent <- ctxtPathToNS f
          resetContext (PhysicalIdrSrc modIdent)
          Right res <- coreLift (readFile f)

@@ -99,10 +99,12 @@ Generated bindings are organized by Java package and class:
   `java/lang/*` → `Java.Lang`.
 - **One namespace per class** inside that module, named after the simple class
   name: `java.util.List` → `namespace List`. Members are `List.add`, `List.size`.
-- **Reserved simple names.** A class whose simple name is an Idris reserved word (`Type`, or a
-  keyword such as `data`) gets a trailing underscore everywhere — marker, namespace, qualified
-  references and the demand-driven scan — so `org.objectweb.asm.Type` is used as
-  `Type_.getObjectType`. The rule lives in `simpleType`, the single naming point.
+- **Reserved simple names.** A class whose simple name is an Idris reserved word (`Type`,
+  `Integer`, `Double`, or a keyword such as `data`) gets a trailing underscore everywhere —
+  marker, namespace, qualified references and the demand-driven scan — so
+  `org.objectweb.asm.Type` is used as `Type_.getObjectType`. The rule lives in `simpleType`, the
+  single naming point. The class's import stub exists under both names, since a reserved name
+  is valid inside a module name: `import Java.Lang.Integer`.
 - **One marker type per class** at module top-level, named after the class
   (`data List : Type where [external]`). The top-level type `List` and the
   same-named `namespace List` coexist — this is exactly what an Idris `record`
@@ -328,7 +330,30 @@ The generator reuses the compiler's own `Inherits`/`subtyping` idiom (as in `Asm
   threads the type parameter cleanly from construction through use; a generic receiver
   would leave a fresh `ArrayList ?` unpinned and break inference. Subtyping is applied to
   reference-typed **parameters** (pass an `ArrayList` where a `Collection` is expected),
-  and a value can be upcast explicitly with `subtyping`. Each subtyped argument is
+  and a value can be upcast explicitly with `subtyping`.
+- **Inherited members are how a subclass reaches a supertype's methods.** Because the
+  receiver is direct, `Collection.stream xs` rejects an `ArrayList`. Instead the reflector
+  reports the public instance methods a class inherits (`M|` lines with an eighth field
+  naming the declaring supertype, after the class's own members so `layout` leaves every
+  existing name and overload tag alone), and they are rendered in the subclass's namespace:
+  `ArrayList.toString`, `ArrayList.stream`. Supertypes are walked nearest first with
+  `java.lang.Object` last (`toString`/`hashCode`/`equals`/`getClass` only); a method already
+  seen under the same name and parameter types is skipped, bridges and non-public
+  overrides included. The descriptor's owner and receiver stay the subclass, which the JVM
+  resolves to the inherited method. The generic signature is rewritten from the declaring
+  class's type variables into the subclass's by following the class signatures
+  (`ArrayList<E> extends AbstractList<E>`, `Scanner implements Iterator<String>`); when a
+  type argument cannot be expressed (a raw supertype, or a method type parameter that would
+  capture a substituted variable) the signature is dropped and the erased descriptor is
+  used.
+- **Postfix calls.** `xs.size` is Idris sugar for applying the name `(.size)` to `xs`
+  (records define both `size` and `(.size)`). For a member that the sources call that way
+  the generator emits a `(.member)` twin beside the wrapper, with the wrapper's signature
+  and body. It repeats the body rather than calling the wrapper because within an overload
+  group every overload shares the wrapper's name, which would make `(.add) = add`
+  ambiguous. Direct receivers are what make the twins usable: `(.size)` exists in every
+  class that has a `size`, and the receiver's concrete type selects one. Under
+  `Inherits`-bounded receivers a class's and its supertypes' twins would all apply. Each subtyped argument is
   ascribed to the prim's concrete type (`the (Collection e) (subtyping x)`) to discharge
   the constraint and pin the prim's type variables.
 
@@ -367,6 +392,27 @@ nullable are surfaced as `io (Maybe a)`:
 So `HashMap.get : HashMap k v -> a -> io (Maybe v)`: a present key yields `Just v`, a missing
 key `Nothing`.
 
+### 5.8a Purity (plain functions instead of `io`)
+
+A member is rendered without `HasIO io` / `PrimIO` when `isPureMember` holds: it is marked
+side-effect free **and** its receiver, parameters and return are all immutable, and it does
+not return `void`. The marker is one of
+
+- a reflected method annotation with simple name `Pure`, `SideEffectFree`, or `Contract` with
+  `pure = true` (the trailing field of the `M|` line);
+- for an instance method, a class annotation `Immutable` or `ValueBased` (the trailing field of
+  the `C|` line);
+- the curated JDK tables `jdkImmutableClasses` / `jdkPureStaticClasses`, minus `jdkImpureStatics`.
+
+The immutability condition is what separates this from the Java annotations' meaning: they say
+"no side effects given the same heap" (`List.size` is `@Pure`), which is not referential
+transparency. Immutable types are the primitives, `jdkImmutableClasses`, and the class itself
+when it is annotated immutable; other imported classes' annotations are not consulted.
+
+`jvmpure` / `--jvm-ffi-pure` (`Session.jvmPure`, applied by `forcePure`) mark members pure on the
+user's word, skipping both conditions. A pure member with no arguments keeps its `PrimIO` prim
+and is wrapped in `unsafePerformIO`, since a `%foreign` constant is not a call.
+
 ### 5.9 Demand-driven generation (source reference-scan)
 
 Emitting each imported class's *entire* public API made compiling against a few JDK classes slow
@@ -383,6 +429,10 @@ members user code references**:
   - **bare** member names (the trailing identifier of every dotted run, so `add`, `Class.add`
     and `Class.Add2.add` all register `add`) — keeps an **overloaded** member *group*, since the
     intended call site is the unqualified `member`.
+  - **postfix** member names (`xs.size`, `(f x).size`: a dotted component whose left neighbour
+    is not a capitalised namespace component) — keeps the member in **every** generated class
+    that has one, because the receiver's class is not known lexically, and turns on its
+    `(.member)` twin.
 - Members are laid out over the **full** member list first (overloads pushed into sub-namespaces,
   §4.1) so generated names stay stable regardless of what is pruned, and only then filtered. A
   whole overload group is kept as a unit (so unqualified resolution sees every candidate). A
@@ -426,6 +476,18 @@ unable to adopt it. The generator is now driven by the build:
   resolve them against. `--jvm-ffi-import` still works for a plain `idris2 Main.idr` compile and
   is merged with the package's list in a package build. A `--jvm-classpath` on the command line
   (what a build tool passes) takes precedence over the package's `jvmclasspath`.
+- **Class imports.** `import Java.Util.ArrayList` requests `java/util/ArrayList` without any
+  package-file entry. The generation hook reads the import lines of the scanned sources
+  (lexically, like the reference scan); a name that is not an Idris module (no source under the
+  source dir, no TTC on the search path outside `jvm-ffi`) is mapped back to class candidates
+  (`classCandidates`: package segments lower-cased at the first letter, last segment as written,
+  without an escape underscore, and with `_` as `$`) and the first one that reflects is added to
+  the requested classes. Each requested class gets a stub `module Java.Util.ArrayList` that
+  `import public`s its package module, so the layout and the SCC handling are unchanged. An
+  import that is neither is recorded (`jvmFfiNotFound`) and the ordinary `ModuleNotFound` error
+  adds the class that was looked for. In a running session (`loadMainFile`), a file that imports
+  a not-yet-existing module that could be a class triggers the generation again
+  (`refreshJvmFfiBindings`); it costs nothing while every import resolves.
 - **Nothing is written into the source tree.** Generated sources go to
   `<build dir>/jvm-ffi/src/<Pkg>.idr` and are compiled, as their own little source tree (the
   source and build directories are switched for the duration of `buildAll`), into

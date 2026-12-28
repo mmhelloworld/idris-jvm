@@ -1,0 +1,20 @@
+Pure: String.substring and Integer.parseInt are plain functions
+Annotated: twice and label pure, sizeOf and nextCall actions
+Forced: Calc.version : String
+Catalog: pure signatures listed; Integer.getInteger stays an action
+oob
+PURE!
+5.0
+2432902008176640000
+43
+n#42
+(2, 4)
+1
+2024-03-01
+True
+1.0
+1
+1
+1
+2
+True

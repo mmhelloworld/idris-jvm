@@ -224,6 +224,8 @@ record Session where
                         -- project (non-JDK) classes against (--jvm-classpath); "" = JDK only
   buildJobs : Maybe Nat -- number of modules to typecheck in parallel (--jobs);
                         -- if not given, IDRIS2_BUILD_JOBS applies
+  jvmPure : List String -- JVM members to bind as pure functions, each `<class>.<member>` with
+                        -- the class's internal name (--jvm-ffi-pure, `jvmpure` in a package)
 
 public export
 record PPrinter where
@@ -292,7 +294,7 @@ defaultSession : Session
 defaultSession = MkSessionOpts False CoveringOnly False False Jvm [] 1000 False False
                                defaultLogLevel Nothing False Nothing Nothing
                                Nothing Nothing False 1 False False True
-                               False [] False False "" Nothing
+                               False [] False False "" Nothing []
 
 export
 defaultElab : ElabDirectives

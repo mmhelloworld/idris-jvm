@@ -1,0 +1,40 @@
+rm -rf build Java
+GEN=build/jvm-ffi/src/Java/Util.idr
+
+$1 --no-banner --no-color --console-width 0 \
+   --jvm-ffi-import java/util/LinkedHashMap,java/util/ArrayList,java/util/List \
+   -o ffigeninherit Main.idr > /dev/null 2>&1
+
+# 1. An inherited method keeps the subclass as receiver and owner; its generic signature is in
+#    the subclass's type variables, and the nullable policy of java.util.Map still applies.
+if grep -qE '^  put : .*Java.Util.LinkedHashMap k v -> k -> v -> io \(Maybe v\)' $GEN 2>/dev/null \
+   && grep -qF '"jvm:.put(java/util/LinkedHashMap java/lang/Object java/lang/Object java/lang/Object),java/util/LinkedHashMap"' $GEN 2>/dev/null; then
+  echo "Inherited: LinkedHashMap.put : LinkedHashMap k v -> k -> v -> io (Maybe v)"
+else
+  echo "Inherited: MISSING"
+fi
+
+# 2. A supertype's type argument is substituted: Scanner implements Iterator<String>, so the
+#    Consumer that forEachRemaining takes is a function of String.
+catalog=$($1 --no-banner --no-color --console-width 0 --jvm-ffi-list java/util/Scanner 2>&1)
+if printf '%s\n' "$catalog" | grep -qE '^  forEachRemaining : .*Java.Util.Scanner -> \(String -> \(\)\) -> io \(\)$'; then
+  echo "Substituted: Scanner.forEachRemaining takes (String -> ())"
+else
+  echo "Substituted: MISSING"
+fi
+
+# 3. Own members come first, so the names a class had before inherited members were added are
+#    unchanged: ArrayList's own `add` overloads keep the bare name and the Add2 namespace.
+catalog=$($1 --no-banner --no-color --console-width 0 --jvm-ffi-list java/util/ArrayList 2>&1)
+if printf '%s\n' "$catalog" | grep -qE '^  add : .*Java.Util.ArrayList e -> e -> io Bool$' \
+   && printf '%s\n' "$catalog" | grep -qE '^  namespace Add2$' \
+   && printf '%s\n' "$catalog" | grep -qE '^  stream : '; then
+  echo "Stable: own add and Add2 unchanged, inherited stream listed"
+else
+  echo "Stable: CHANGED"
+fi
+
+# 4. Runtime.
+./build/exec/ffigeninherit${IDRIS_EXEC_EXT}
+
+rm -rf build Java

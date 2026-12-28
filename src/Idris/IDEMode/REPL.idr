@@ -241,7 +241,8 @@ process (ReplCompletions line)
 process (JvmFfiList classpath className)
     = do Right ci <- coreLift (reflectClass classpath className)
            | Left err => pure (REPL $ REPLError (pretty0 err))
-         pure (JvmCatalog (renderCatalog [ci]))
+         pureMembers <- jvmPure <$> getSession
+         pure (JvmCatalog (renderCatalog [forcePure pureMembers ci]))
 process (EnableSyntax b)
     = do setSynHighlightOn b
          pure $ REPL $ Printed (reflow "Syntax highlight option changed to" <++> byShow b)

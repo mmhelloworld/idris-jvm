@@ -571,6 +571,9 @@ preOptions (JvmClasspath cp :: opts)
 -- Idris.Package for a package build), since it writes under the build directory and needs the
 -- classpath; the option only names the classes.
 preOptions (JvmFfiImport _ :: opts) = preOptions opts
+preOptions (JvmFfiPure members :: opts)
+    = do updateSession ({ jvmPure $= (++ filter (/= "") (map trim members)) })
+         preOptions opts
 preOptions (JvmFfiList classes :: opts)
     = do generateJvmFfiCatalog classes
          pure Abort

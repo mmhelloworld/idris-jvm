@@ -31,6 +31,19 @@ data OutputMode
     |||  suppressing writes to `stdout` if the level condition isn't met.
     REPL VerbosityLvl
 
+||| What a JVM FFI binding generation covered: the bound classes (as module names,
+||| `Java.Util.ArrayList`), every member name they have, and the qualified, bare and postfix
+||| member references that were seen in the sources. A file whose references to those member
+||| names are all among the seen ones needs no new generation when it is loaded.
+public export
+record JvmFfiGenerated where
+  constructor MkJvmFfiGenerated
+  classModules : List String
+  memberNames : List String
+  qualifiedRefs : List (String, String)
+  bareRefs : List String
+  postfixRefs : List String
+
 public export
 record REPLOpts where
   constructor MkREPLOpts
@@ -53,6 +66,14 @@ record REPLOpts where
   consoleWidth : Maybe Nat -- Nothing is auto
   color : Bool
   synHighlightOn : Bool
+  -- JVM FFI: the classes named explicitly (package file, command line) and the sources scanned
+  -- by the last binding generation, kept so a later `:load` can regenerate for a new class import.
+  jvmFfiRequest : Maybe (List String, List String)
+  -- JVM FFI: imports that are neither an Idris module nor a class on the JVM classpath, with the
+  -- class name that was looked for (reported with the module-not-found error).
+  jvmFfiNotFound : List (String, String)
+  -- JVM FFI: what the last binding generation covered, if it bound any class.
+  jvmFfiGenerated : Maybe JvmFfiGenerated
 
 litStyle : Maybe String -> Maybe LiterateStyle
 litStyle = join . map isLitFile
@@ -79,6 +100,9 @@ defaultOpts fname outmode cgs
         , consoleWidth = Nothing
         , color = True
         , synHighlightOn = True
+        , jvmFfiRequest = Nothing
+        , jvmFfiNotFound = []
+        , jvmFfiGenerated = Nothing
         }
   where
     litStyle : Maybe String -> Maybe LiterateStyle

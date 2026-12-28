@@ -1,0 +1,29 @@
+Import: class modules generated
+2
+[pear, fig]
+oob
+6
+False
+[1, 2, 3]
+Error: Module Java.Util.ArayList not found
+Also not a class on the JVM classpath: java/util/ArayList
+
+Typo:3:1--3:26
+ 1 | module Typo
+ 2 |
+ 3 | import Java.Util.ArayList
+     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+1/1: Building NoImport (NoImport.idr)
+Error: While processing right hand side of main. Undefined name .substring.
+If this is a Java method, its class is not imported: none of the imported classes (Java.Util.ArrayList) has a method substring.
+The methods of a string need import Java.Lang.String. 
+
+NoImport:9:21--9:31
+ 5 | main : IO ()
+ 6 | main = do
+ 7 |   xs <- the (IO (ArrayList String)) ArrayList.new
+ 8 |   printLn !(xs.size)
+ 9 |   putStrLn ("foobar".substring 1 4)
+                         ^^^^^^^^^^
+

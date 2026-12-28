@@ -1,0 +1,8 @@
+Inherited: LinkedHashMap.put : LinkedHashMap k v -> k -> v -> io (Maybe v)
+Substituted: Scanner.forEachRemaining takes (String -> ())
+Stable: own add and Add2 unchanged, inherited stream listed
+1
+1
+{one=2}
+True
+[a, c]

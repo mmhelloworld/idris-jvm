@@ -192,6 +192,7 @@ record PkgDesc where
   postclean : Maybe (FC, String) -- Script to run after cleaning
   jvmimports : Maybe String -- JVM classes (comma-separated internal names) to generate FFI bindings for
   jvmclasspath : Maybe String -- jars/dirs the JVM FFI reflector resolves those classes against
+  jvmpure : Maybe String -- JVM members (comma-separated `<class>.<member>`) to bind as pure functions
 
 export
 initPkgDesc : String -> PkgDesc
@@ -200,13 +201,19 @@ initPkgDesc pname
                 Nothing Nothing Nothing Nothing Nothing
                 [] []
                 Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
-                Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+                Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 ||| The JVM classes named by the `jvmimports` field, as internal names (`java/util/ArrayList`).
 export
 jvmImportClasses : PkgDesc -> List String
 jvmImportClasses pkg
     = maybe [] (filter (/= "") . map trim . forget . split (== ',')) (jvmimports pkg)
+
+||| The JVM members named by the `jvmpure` field (`java/util/Optional.isPresent`).
+export
+jvmPureMembers : PkgDesc -> List String
+jvmPureMembers pkg
+    = maybe [] (filter (/= "") . map trim . forget . split (== ',')) (jvmpure pkg)
 
 export
 Show PkgDesc where
@@ -237,7 +244,8 @@ Show PkgDesc where
              maybe "" (\m => "Preclean: " ++ snd m ++ "\n") (preclean pkg) ++
              maybe "" (\m => "Postclean: " ++ snd m ++ "\n") (postclean pkg) ++
              maybe "" (\m => "JvmImports: " ++ m ++ "\n") (jvmimports pkg) ++
-             maybe "" (\m => "JvmClasspath: " ++ m ++ "\n") (jvmclasspath pkg)
+             maybe "" (\m => "JvmClasspath: " ++ m ++ "\n") (jvmclasspath pkg) ++
+             maybe "" (\m => "JvmPure: " ++ m ++ "\n") (jvmpure pkg)
 
 export
 Pretty Void PkgDesc where
@@ -296,6 +304,9 @@ Pretty Void PkgDesc where
 
     , comment "jars/dirs the JVM FFI reflector resolves those classes against"
     , strField "jvmclasspath" desc.jvmclasspath
+
+    , comment "JVM members (<class>.<member>, comma-separated) to bind as pure functions"
+    , strField "jvmpure"     desc.jvmpure
     ]
 
   where

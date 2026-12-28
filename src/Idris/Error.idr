@@ -362,7 +362,26 @@ perrorRaw (ValidCase fc env (Left tm))
 perrorRaw (ValidCase _ env (Right err))
     = pure $ errorDesc (reflow "Impossible pattern gives an error" <+> colon) <+> line <+> !(perrorRaw err)
 perrorRaw (UndefinedName fc x)
-    = pure $ errorDesc (reflow "Undefined name" <++> code (pretty0 x) <+> dot) <++> line <+> !(ploc fc)
+    = do generated <- jvmFfiGenerated <$> get ROpts
+         pure $ errorDesc (reflow "Undefined name" <++> code (pretty0 x) <+> dot)
+           <+> jvmMethodNote x (maybe [] classModules generated)
+           <++> line <+> !(ploc fc)
+  where
+    -- `xs.size` with no `(.size)` in scope. In a program that imports Java classes the likely
+    -- cause is a method of a class that is not imported, most often of a string, which is the
+    -- Idris String and so never looks like a class that needs an import.
+    jvmMethodNote : Name -> List String -> Doc IdrisAnn
+    jvmMethodNote (UN (Field method)) classes@(_ :: _)
+        = let shown = take 6 classes
+              more = minus (length classes) (length shown)
+              listed = concatWith (\a, b => a <+> comma <++> b) (map pretty0 shown)
+                         <+> (if more == 0 then emptyDoc else comma <++> reflow ("and " ++ show more ++ " more"))
+              stringHint = if "Java.Lang.String" `elem` classes then emptyDoc
+                           else line <+> reflow "The methods of a string need" <++> code "import Java.Lang.String" <+> dot
+          in line <+> reflow "If this is a Java method, its class is not imported: none of the imported classes"
+               <++> parens listed <++> reflow "has a method" <++> code (pretty0 method) <+> dot
+               <+> stringHint
+    jvmMethodNote _ _ = emptyDoc
 perrorRaw (InvisibleName fc n (Just ns))
     = pure $ errorDesc ("Name" <++> code (pretty0 n) <++> reflow "is inaccessible since"
         <++> code (pretty0 ns) <++> reflow "is not explicitly imported.")
@@ -742,8 +761,15 @@ perrorRaw (ParseFail errs)
     listErrors = do showCount <- logErrorCount . session . options <$> get Ctxt
                     prettyErrors showCount showCount . nub . reverse $ forget errs
 perrorRaw (ModuleNotFound fc ns)
-    = pure $ errorDesc ("Module" <++> annotate FileCtxt (pretty0 ns) <++> reflow "not found")
-        <+> line <+> !(ploc fc)
+    = do probed <- jvmFfiNotFound <$> get ROpts
+         -- An import may also name a JVM class to generate bindings for (`Java.Util.ArrayList`);
+         -- when that lookup was made too, say so: a missing dependency is then a likely cause.
+         let jvmNote = case lookup (show ns) probed of
+                         Nothing => emptyDoc
+                         Just cls => line <+> reflow "Also not a class on the JVM classpath:"
+                                          <++> pretty0 cls
+         pure $ errorDesc ("Module" <++> annotate FileCtxt (pretty0 ns) <++> reflow "not found")
+           <+> jvmNote <+> line <+> !(ploc fc)
 perrorRaw (CyclicImports ns)
     = pure $ errorDesc (reflow "Module imports form a cycle" <+> colon)
         <++> concatWith (surround " -> ") (pretty0 <$> ns)
@@ -788,6 +814,19 @@ perrorRaw (InRHS fc n err)
                   , !(perrorRaw err)
                   ]
 
+perrorRaw (MaybeMisspelling err@(UndefinedName _ (UN (Field _))) ns)
+    -- An undefined `xs.method` in a program that imports Java classes already says what to do;
+    -- a similarly spelled plain function (`substring` for `.substring`) is not the fix.
+    = case jvmFfiGenerated !(get ROpts) of
+        Just _ => perrorRaw err
+        Nothing => pure $ !(perrorRaw err) <+> misspelling ns
+  where
+    misspelling : List1 String -> Doc IdrisAnn
+    misspelling (n ::: []) = reflow "Did you mean:" <++> code (pretty0 n) <+> "?"
+    misspelling ns' = let (xs, x) = unsnoc ns' in
+                      reflow "Did you mean any of:"
+                        <++> concatWith (surround (comma <+> space)) (map (code . pretty0) xs)
+                        <+> comma <++> reflow "or" <++> code (pretty0 x) <+> "?"
 perrorRaw (MaybeMisspelling err ns) = pure $ !(perrorRaw err) <+> case ns of
   (n ::: []) => reflow "Did you mean:" <++> code (pretty0 n) <+> "?"
   _ => let (xs, x) = unsnoc ns in

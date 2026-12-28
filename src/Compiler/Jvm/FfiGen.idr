@@ -53,6 +53,9 @@ record MemberInfo where
   throws  : Bool
   genSig  : String         -- raw JVM generic method signature ("" when non-generic)
   nullable : Bool          -- return may be null (from a reflected @Nullable, OR a curated JDK method)
+  declaredIn : String      -- the supertype an inherited method comes from ("" for the class's own members)
+  pureAnn : Bool           -- annotated as pure (@Pure, @SideEffectFree, @Contract(pure = true))
+  pureForced : Bool        -- named as pure by the user (`jvmpure`): taken on trust, see `forcePure`
 
 ||| A referenced Java functional interface (single abstract method, e.g. `Comparator`),
 ||| detected by the reflector. Drives the `jlambda`-based binding so an Idris function can
@@ -77,6 +80,7 @@ record ClassInfo where
   superArities : List (String, Nat)  -- arity of each supertype's own generic params (for parameterised markers)
   funcIfaces : List FuncIface  -- referenced functional interfaces (for jlambda bindings)
   typeParams : List String    -- generic type-parameter names, e.g. ["K","V"] (arity)
+  immutable  : Bool           -- annotated as immutable (@Immutable, the JDK's @ValueBased)
 
 --------------------------------------------------------------------------------
 -- Small string helpers (avoid String.split: the released boot's fastPack path
@@ -114,18 +118,65 @@ splitBinary s = case reverse (splitOn '/' s) of
 packageOf : String -> String
 packageOf s = joinBy "/" (fst (splitBinary s))
 
--- A JVM simple class name that cannot be an Idris identifier (`Type`, or a keyword such as
--- `data`) gets a trailing underscore everywhere it is used: marker, namespace, qualified
--- references and the reference scan, so `org/objectweb/asm/Type` is `Type_.getObjectType`.
-escapeReserved : String -> String
-escapeReserved n = if n `elem` ("Type" :: keywords) then n ++ "_" else n
+-- The names the parser reserves for the primitive types (`Parser.Rule.Source.reservedNames`).
+reservedTypeNames : List String
+reservedTypeNames =
+  [ "Type", "Int", "Int8", "Int16", "Int32", "Int64", "Integer"
+  , "Bits8", "Bits16", "Bits32", "Bits64"
+  , "String", "Char", "Double", "Lazy", "Inf", "Force", "Delay"
+  ]
 
+-- A JVM simple class name that cannot be an Idris identifier (a reserved name such as `Type` or
+-- `Integer`, or a keyword such as `data`) gets a trailing underscore everywhere it is used:
+-- marker, namespace, qualified references and the reference scan, so `org/objectweb/asm/Type`
+-- is `Type_.getObjectType` and `java/lang/Integer` is `Integer_.parseInt`.
+escapeReserved : String -> String
+escapeReserved n = if n `elem` (reservedTypeNames ++ keywords) then n ++ "_" else n
+
+-- java/lang/String is the Idris `String` and has no marker, so its namespace keeps the name.
 export
 simpleType : String -> String
-simpleType s = escapeReserved (sanitizeType (snd (splitBinary s)))
+simpleType s = if s == "java/lang/String" then "String"
+               else escapeReserved (sanitizeType (snd (splitBinary s)))
 
 moduleName : String -> String
 moduleName pkg = joinBy "." (map capitalize (splitOn '/' pkg))
+
+||| The module a class is importable as: `java/util/ArrayList` is `Java.Util.ArrayList`, a
+||| nested `java/util/Map$Entry` is `Java.Util.Map_Entry` (the name its namespace has).
+export
+classModuleName : String -> String
+classModuleName bin = moduleName (packageOf bin) ++ "." ++ simpleType bin
+
+||| The JVM classes an imported module name may stand for, most likely first, as internal
+||| names; empty when it cannot name a class. The inverse of `classModuleName`: package segments
+||| get their first letter lowered, and the last segment is tried as written, without the
+||| trailing underscore of an escaped name (`Type_`), and as a nested class (`Map_Entry`).
+export
+classCandidates : String -> List String
+classCandidates modName =
+  case reverse (splitOn '.' modName) of
+    (cls :: pkgRev@(_ :: _)) =>
+      if all wellFormed (cls :: pkgRev)
+        then let pkg = joinBy "/" (map decapitalize (reverse pkgRev))
+             in map (\c => pkg ++ "/" ++ c) (nub ([cls] ++ unescaped cls ++ [nested cls]))
+        else []
+    _ => []
+  where
+    wellFormed : String -> Bool
+    wellFormed seg = case unpack seg of
+                       (c :: _) => isUpper c
+                       []       => False
+    decapitalize : String -> String
+    decapitalize seg = case unpack seg of
+                         (c :: cs) => pack (toLower c :: cs)
+                         []        => seg
+    unescaped : String -> List String
+    unescaped cls = case reverse (unpack cls) of
+                      ('_' :: rest@(_ :: _)) => [pack (reverse rest)]
+                      _                      => []
+    nested : String -> String
+    nested = pack . map (\c => if c == '_' then '$' else c) . unpack
 
 modulePath : String -> String
 modulePath pkg = joinBy "/" (map capitalize (splitOn '/' pkg))
@@ -302,6 +353,11 @@ layout ms = go [] [] ms
           then MkPlacement b Nothing m :: go (b :: seen) used rest
           else let tag = uniqueIn used (capitalize (dropTrailingUnderscore b) ++ show (length (params m)))
                in MkPlacement b (Just tag) m :: go seen (tag :: used) rest
+
+||| The names a class's members are called by (`add`, `new1`, `of_`), each once.
+export
+memberNames : ClassInfo -> List String
+memberNames ci = nub (map callName (layout (members ci)))
 
 -- A member's prim name, unique within the class namespace. A non-overloaded member, and the
 -- canonical member of an overloaded group, keep the clean `prim__<name>`; each extra overload
@@ -623,6 +679,79 @@ isRefReturn (JPrim _)  = False
 isRefReturn (JRef _ _) = True
 isRefReturn (JArray _) = True
 
+--------------------------------------------------------------------------------
+-- Purity: a method that only computes a value from immutable values is bound as a plain
+-- function (`String -> Int -> Int -> String`) and not as an `io` action.
+--
+-- "Pure" in the Java annotations means "no side effects given the same heap": `List.size` is
+-- @Pure for the Checker Framework. For Idris that is not enough, since the list can change
+-- between two calls. So besides being marked pure, a method must take only immutable values
+-- (receiver included) and return one. A method the user names in `jvmpure` skips that check.
+--------------------------------------------------------------------------------
+
+-- Classes whose instances never change. Their instance methods are pure, and so are their
+-- static methods bar the few below.
+jdkImmutableClasses : List String
+jdkImmutableClasses =
+  [ "java/lang/String", "java/lang/Boolean", "java/lang/Byte", "java/lang/Character"
+  , "java/lang/Short", "java/lang/Integer", "java/lang/Long", "java/lang/Float"
+  , "java/lang/Double", "java/math/BigInteger", "java/math/BigDecimal"
+  ]
+
+-- Classes with static methods only, all of them functions of their arguments bar the few below.
+jdkPureStaticClasses : List String
+jdkPureStaticClasses = ["java/lang/Math", "java/lang/StrictMath"]
+
+-- Static methods of the classes above that read something other than their arguments: a system
+-- property, the random number generator.
+jdkImpureStatics : List (String, String)
+jdkImpureStatics =
+  [ ("java/lang/Integer", "getInteger"), ("java/lang/Long", "getLong")
+  , ("java/lang/Boolean", "getBoolean"), ("java/lang/Math", "random")
+  , ("java/lang/StrictMath", "random")
+  ]
+
+-- A value that cannot change after it is made, as far as this class's bindings can tell: a
+-- primitive, one of the JDK classes above, or the class itself when it is annotated immutable.
+isImmutableType : ClassInfo -> JType -> Bool
+isImmutableType _  (JPrim PVoid) = False
+isImmutableType _  (JPrim _)     = True
+isImmutableType _  (JArray _)    = False
+isImmutableType ci (JRef _ n)    = (n `elem` jdkImmutableClasses) || (immutable ci && n == binary ci)
+
+isVoid : JType -> Bool
+isVoid (JPrim PVoid) = True
+isVoid _             = False
+
+-- Whether the member is known to be free of side effects, before looking at its types.
+marksPure : ClassInfo -> MemberInfo -> Bool
+marksPure ci m = case kind m of
+  Instance => pureAnn m || immutable ci || (binary ci `elem` jdkImmutableClasses)
+  Static   => pureAnn m
+                || (((binary ci `elem` jdkImmutableClasses) || (binary ci `elem` jdkPureStaticClasses))
+                      && not ((binary ci, jname m) `elem` jdkImpureStatics))
+  Ctor     => binary ci `elem` jdkImmutableClasses
+  _        => False
+
+isPureMember : ClassInfo -> MemberInfo -> Bool
+isPureMember ci m =
+  let callable = case kind m of Instance => True; Static => True; Ctor => True; _ => False in
+  callable && not (isVoid (ret m))
+    && (pureForced m
+          || (marksPure ci m
+                && all (isImmutableType ci) (ret m :: params m)
+                && (not (isInstanceKind (kind m)) || isImmutableType ci (JRef False (binary ci)))))
+
+||| Mark the members the user names as pure, each as `<class>.<member>` with the class's internal
+||| name (`java/util/Optional.isPresent`). Every overload of the member is marked, inherited ones
+||| included; nothing is checked, the user knows the method.
+export
+forcePure : List String -> ClassInfo -> ClassInfo
+forcePure names ci = { members $= map mark } ci
+  where
+    mark : MemberInfo -> MemberInfo
+    mark m = if (binary ci ++ "." ++ jname m) `elem` names then { pureForced := True } m else m
+
 -- The parts of a wrapper that depend only on the member, not on the call name: shared by
 -- `renderMember` (which adds the %foreign prim + body) and `renderMemberSig` (the
 -- `--jvm-ffi-list` catalog, which shows only the signature line). Keeping this in one place
@@ -636,12 +765,15 @@ record Wrapper where
   nullRet  : Bool         -- return surfaced as `io (Maybe a)`
   tyVars   : List String  -- explicitly-bound type vars (needed when an arg is a jlambda)
   tyBind   : String       -- the `{v : Type} -> ` prefix for those vars
-  cons     : List String  -- the `=>` constraints (HasIO + any Inherits)
+  cons     : List String  -- the `=>` constraints (HasIO unless pure, + any Inherits)
+  isPure   : Bool         -- bound as a plain function, no `io` (see `isPureMember`)
 
 wrapperOf : (String -> Nat) -> (String -> Maybe FuncIface) -> ClassInfo -> MemberInfo -> Wrapper
 wrapperOf ar fi ci m =
   let classVars = map lowerName (typeParams ci)
-      recvTy    = applyTy (qualName (binary ci)) classVars     -- e.g. "Java.Util.Map k v"
+      -- e.g. "Java.Util.Map k v"; java/lang/String is the Idris builtin, as everywhere else
+      recvTy    = if isBuiltinRef (binary ci) then "String"
+                  else applyTy (qualName (binary ci)) classVars
       isInst    = isInstanceKind (kind m)
       -- a functional-interface argument accepts an Idris function (bridged by `jlambda`);
       -- any other reference falls back to the ordinary subtyping plan.
@@ -677,7 +809,8 @@ wrapperOf ar fi ci m =
       -- surfaced as `io (Maybe a)`; the prim keeps the raw return and the wrapper unwraps null.
       nullableRet = isRefReturn (ret m) && (nullable m || isKnownNullable ci m)
       wrapRet   = if nullableRet then "Maybe " ++ paren retTy else retTy
-      cons      = "HasIO io" :: concatMap cs specs
+      pureM     = isPureMember ci m
+      cons      = (if pureM then [] else ["HasIO io"]) ++ concatMap cs specs
       -- `jlambda` passes the interface type as a *runtime* `Type`, so any type variable in
       -- it must be bound explicitly (and non-erased) — auto-bound implicits are inaccessible.
       methodVars = case methodGTypes m of
@@ -685,13 +818,15 @@ wrapperOf ar fi ci m =
                      Nothing      => []
       tyVars    = if any isLambdaPlan allPlans then nub (classVars ++ methodVars) else []
       tyBind    = concatMap (\v => "{" ++ v ++ " : Type} -> ") tyVars
-  in MkWrapper allPlans specs retTy wrapRet nullableRet tyVars tyBind cons
+  in MkWrapper allPlans specs retTy wrapRet nullableRet tyVars tyBind cons pureM
 
--- the wrapper's type-signature line: `name : {vars} -> (constraints) => arg -> ... -> io ret`
+-- the wrapper's type-signature line: `name : {vars} -> (constraints) => arg -> ... -> io ret`,
+-- or `... -> ret` for a pure member
 sigLine : String -> Wrapper -> String
 sigLine nm w =
-  nm ++ " : " ++ tyBind w ++ "(" ++ joinBy ", " (cons w) ++ ") => "
-     ++ joinBy " -> " (map sgT (specs w) ++ ["io " ++ paren (wrapRet w)])
+  nm ++ " : " ++ tyBind w
+     ++ (if null (cons w) then "" else "(" ++ joinBy ", " (cons w) ++ ") => ")
+     ++ joinBy " -> " (map sgT (specs w) ++ [if isPure w then wrapRet w else "io " ++ paren (wrapRet w)])
 
 -- one member -> its %foreign prim + subtype-polymorphic wrapper (unindented).
 -- `nm` is the (overload-shared) wrapper name; `prim` is the member's OWN prim name, which must be
@@ -699,29 +834,50 @@ sigLine nm w =
 -- overloads can erase to the same prim Idris type (e.g. StringBuilder.append's char[] vs Object
 -- both → `StringBuilder -> Object -> PrimIO StringBuilder`), which would make a bare `prim__append`
 -- call ambiguous. See `primNameOf`.
-renderMember : (String -> Nat) -> (String -> Maybe FuncIface) -> ClassInfo -> (nm : String) -> (prim : String) -> MemberInfo -> String
-renderMember ar fi ci nm prim m =
+--
+-- With `postfix` an instance member also gets a `(.nm)` twin, the name Idris looks up for
+-- `receiver.nm`, so it can be called as `xs.size` / `xs.add x` like a record projection. The twin
+-- repeats the wrapper's body rather than calling it: within an overload group `(.nm) = nm` would
+-- be ambiguous, every overload sharing the name `nm`.
+renderMember : (String -> Nat) -> (String -> Maybe FuncIface) -> ClassInfo -> (postfix : Bool)
+            -> (nm : String) -> (prim : String) -> MemberInfo -> String
+renderMember ar fi ci postfix nm prim m =
   let w         = wrapperOf ar fi ci m
       names     = countNames (length (allPlans w))
       lhsBinds  = concatMap (\v => " {" ++ v ++ "}") (tyVars w)
-      lhs       = nm ++ lhsBinds ++ (if null names then "" else " " ++ joinBy " " names)
+      lhsOf     = \n => n ++ lhsBinds ++ (if null names then "" else " " ++ joinBy " " names)
+      lhs       = lhsOf nm
+      dotNm     = "(." ++ nm ++ ")"
+      isMethod  = case kind m of Instance => True; FieldGet False => True; _ => False
       callArgs  = map cl (specs w)
       rhs       = if null callArgs then prim else "(" ++ prim ++ " " ++ joinBy " " callArgs ++ ")"
       -- `nullableToMaybe : a -> Maybe a` (from Java.Lang infra) turns a possibly-null reference
       -- into `Nothing`/`Just`; mapped over the io action for a nullable return.
-      body      = (if nullRet w then "nullableToMaybe <$> primIO " else "primIO ") ++ rhs
+      ioBody    = (if nullRet w then "nullableToMaybe <$> primIO " else "primIO ") ++ rhs
+      -- A pure member's prim is a plain foreign function. One without arguments would be a
+      -- foreign constant, so that one keeps the `PrimIO` prim and is run once instead.
+      purePrim  = isPure w && not (null (specs w))
+      body      = if purePrim then (if nullRet w then "nullableToMaybe " ++ rhs else rhs)
+                  else if isPure w then "unsafePerformIO (" ++ ioBody ++ ")"
+                  else ioBody
   in joinBy "\n"
        [ "%foreign \"" ++ descriptor ci m ++ "\""
-       , prim ++ " : " ++ joinBy " -> " (map prT (specs w) ++ ["PrimIO " ++ paren (retTy w)])
+       , prim ++ " : " ++ joinBy " -> " (map prT (specs w)
+                                           ++ [if purePrim then retTy w else "PrimIO " ++ paren (retTy w)])
        , "export %inline"
        , sigLine nm w
        , lhs ++ " = " ++ body
        ]
+     ++ (if postfix && isMethod
+           then "\nexport %inline\n" ++ sigLine dotNm w ++ "\n" ++ lhsOf dotNm ++ " = " ++ body
+           else "")
 
 -- one member -> just its wrapper signature (no prim/body), for the `--jvm-ffi-list` catalog.
 renderMemberSig : (String -> Nat) -> (String -> Maybe FuncIface) -> ClassInfo -> (String, MemberInfo) -> String
 renderMemberSig ar fi ci (nm, m) = sigLine nm (wrapperOf ar fi ci m)
 
+-- `postfix name` says whether `receiver.name` appears in the user code, i.e. whether the member's
+-- `(.name)` twin is wanted (see `renderMember`).
 -- `keep cn name overloaded?` decides whether a member is emitted (demand-driven generation:
 -- only members the user code references). The class's members are laid out into placements
 -- (overloads pushed into sub-namespaces) over the FULL list first, so names stay stable
@@ -729,15 +885,16 @@ renderMemberSig ar fi ci (nm, m) = sigLine nm (wrapperOf ar fi ci m)
 -- and is dropped by `renderModule`.
 renderClass : (String -> Nat) -> (String -> Maybe FuncIface)
            -> (keep : (cn : String) -> (callName : String) -> (overloaded : Bool) -> Bool)
+           -> (postfix : String -> Bool)
            -> ClassInfo -> String
-renderClass ar fi keep ci =
+renderClass ar fi keep postfix ci =
   let cn        = simpleType (binary ci)
       placed    = layout (members ci)
       -- a call name shared by >1 placement is an overloaded group (kept on a bare-name
       -- reference too, since the intended call site is the unqualified `member`).
       overloaded = \nm => length (filter (\pl => callName pl == nm) placed) > 1
       kept      = filter (\pl => keep cn (callName pl) (overloaded (callName pl))) placed
-      renderOne = \pl => renderMember ar fi ci (callName pl) (primNameOf pl) (minfo pl)
+      renderOne = \pl => renderMember ar fi ci (postfix (callName pl)) (callName pl) (primNameOf pl) (minfo pl)
       bareMs    = filter (\pl => case subNs pl of Nothing => True;  _ => False) kept
       taggedMs  = filter (\pl => case subNs pl of Just _  => True;  _ => False) kept
       -- canonical/singleton members sit directly under the class namespace; each extra
@@ -775,8 +932,10 @@ markerDecl ar fi bin =
 inheritsInstances : (String -> Nat) -> ClassInfo -> List String
 inheritsInstances ar ci =
   let cv       = map lowerName (typeParams ci)
-      childTy  = applyTy (qualName (binary ci)) cv
-      objectSup = if binary ci == "java/lang/Object" then [] else ["java/lang/Object"]
+      -- java/lang/String is the Idris `String`; the infra already has `Inherits String Object`
+      builtin  = isBuiltinRef (binary ci)
+      childTy  = if builtin then "String" else applyTy (qualName (binary ci)) cv
+      objectSup = if builtin || binary ci == "java/lang/Object" then [] else ["java/lang/Object"]
       inst : String -> String
       inst s = let need    = ar s
                    svPool  = cv ++ map (\j => "x" ++ show j) (rangeN need)
@@ -912,9 +1071,6 @@ sccsOf nodes succ = go nodes []
 pkgBins : List String -> String -> List String
 pkgBins allBins pkg = filter (\b => packageOf b == pkg && not (isBuiltinRef b)) allBins
 
-pkgBound : List ClassInfo -> String -> List ClassInfo
-pkgBound classes pkg = filter (not . isBuiltinRef . binary) (boundClassesOf classes pkg)
-
 -- opaque `data ... where [external]` markers (reference nothing else)
 pkgDataMarkers : (String -> Nat) -> (String -> Maybe FuncIface) -> List String -> String -> List String
 pkgDataMarkers ar fi allBins pkg =
@@ -926,19 +1082,22 @@ pkgSynonyms ar fi allBins pkg =
   map (markerDecl ar fi) (filter (\b => case fi b of Just _ => True; _ => False) (pkgBins allBins pkg))
 
 pkgInstances : (String -> Nat) -> List ClassInfo -> String -> List String
-pkgInstances ar classes pkg = concatMap (inheritsInstances ar) (pkgBound classes pkg)
+pkgInstances ar classes pkg = concatMap (inheritsInstances ar) (boundClassesOf classes pkg)
 
 pkgMethods : (String -> Nat) -> (String -> Maybe FuncIface)
-          -> (keep : String -> String -> Bool -> Bool)
+          -> (keep : String -> String -> Bool -> Bool) -> (postfix : String -> Bool)
           -> List ClassInfo -> String -> List String
-pkgMethods ar fi keep classes pkg = filter (/= "") (map (renderClass ar fi keep) (pkgBound classes pkg))
+pkgMethods ar fi keep postfix classes pkg =
+  -- unlike markers and instances, members are bound for a builtin class too (`String.length`)
+  filter (/= "") (map (renderClass ar fi keep postfix) (boundClassesOf classes pkg))
 
 -- render one SCC -> the umbrella module file plus a re-export stub per member package
 -- (no stub for the member whose module name *is* the umbrella, e.g. the common-prefix package).
 renderScc : (String -> Nat) -> (String -> Maybe FuncIface) -> (keep : String -> String -> Bool -> Bool)
+         -> (postfix : String -> Bool)
          -> List ClassInfo -> List String -> (String -> List String) -> List String
          -> List (String, String)
-renderScc ar fi keep classes allBins importsOf members =
+renderScc ar fi keep postfix classes allBins importsOf members =
   let prefixSegs  = commonPrefixSegs (map (splitOn '/') members)
       prefixPkg   = joinBy "/" prefixSegs
       umbrella    = moduleName prefixPkg
@@ -974,7 +1133,7 @@ renderScc ar fi keep classes allBins importsOf members =
       bodyBlocks = pass (pkgDataMarkers ar fi allBins)
                 ++ pass (\p => pkgSynonyms ar fi allBins p ++ (if p == "java/lang" then infraLines else []))
                 ++ pass (pkgInstances ar classes)
-                ++ pass (pkgMethods ar fi keep classes)
+                ++ pass (pkgMethods ar fi keep postfix classes)
       umbrellaSecs = [genHeader, "module " ++ umbrella]
                   ++ (if null importLines then [] else [joinBy "\n" importLines])
                   ++ bodyBlocks
@@ -1023,22 +1182,39 @@ runPairs run = adjacentPairs (filter (/= "") (splitOn '.' run))
 |||     restricted to the generated class simple names. Keeps a singleton (non-overloaded) member.
 |||   * `bare` — the trailing identifier of every dotted run (so unqualified `add`, `Class.add`, and
 |||     the escape-hatch `Class.Add2.add` all register `add`). Keeps an overloaded member group.
+|||   * `postfix` — the `member` of a postfix call `receiver.member` (`xs.size`, `(f x).size`): a
+|||     dotted component whose left neighbour is not a capitalised namespace component. Keeps the
+|||     member, and emits its `(.member)` twin, in every generated class that has one, since the
+|||     receiver's class is not known lexically.
 public export
 record ScanRefs where
   constructor MkScanRefs
   qualified : List (String, String)
   bare      : List String
+  postfix   : List String
 
 export
 scanReferences : (classNames : List String) -> (src : String) -> ScanRefs
 scanReferences classNames src =
   let runs  = identRuns src
       pairs = filter (\(q, _) => q `elem` classNames) (concatMap runPairs runs)
-  in MkScanRefs (nub pairs) (nub (mapMaybe lastComp runs))
+  in MkScanRefs (nub pairs) (nub (mapMaybe lastComp runs)) (nub (concatMap postfixOf runs))
   where lastComp : String -> Maybe String
         lastComp run = case reverse (filter (/= "") (splitOn '.' run)) of
                          []       => Nothing
                          (x :: _) => Just x
+        startsWith : (Char -> Bool) -> String -> Bool
+        startsWith p str = case unpack str of
+                             (c :: _) => p c
+                             []       => False
+        -- `xs.size` and a leading-dot `.size` (after a closing bracket) are postfix calls;
+        -- `ArrayList.size` is a namespaced name and `3.14` a literal.
+        isPostfix : (String, String) -> Bool
+        isPostfix (left, member) =
+          startsWith (\c => isAlpha c || c == '_') member
+            && (left == "" || startsWith (\c => isLower c || c == '_') left)
+        postfixOf : String -> List String
+        postfixOf run = map snd (filter isPostfix (adjacentPairs (splitOn '.' run)))
 
 ||| Render bindings for the given reflected classes. Returns `(relativeFilePath,
 ||| moduleSource)` pairs for the driver to write — normally one module per Java package,
@@ -1047,8 +1223,9 @@ scanReferences classNames src =
 |||
 ||| `refs` is the demand-driven member filter: `Just scan` emits only the members the user code
 ||| references — a singleton member on a qualified `Class.member` reference, an overloaded group
-||| on a qualified OR bare-name reference (markers/`Inherits`/infra are always emitted); `Nothing`
-||| emits every member (the unfiltered, whole-API form).
+||| on a qualified OR bare-name reference, any member on a postfix `receiver.member` reference
+||| (markers/`Inherits`/infra are always emitted); `Nothing` emits every member (the unfiltered,
+||| whole-API form), each instance member with its `(.member)` twin.
 export
 renderAll : (refs : Maybe ScanRefs) -> List ClassInfo -> List (String, String)
 renderAll refs classes =
@@ -1064,9 +1241,33 @@ renderAll refs classes =
                     Nothing => \_, _, _ => True
                     Just r  => \cn, nm, over =>
                                  ((cn, nm) `elem` qualified r) || (over && (nm `elem` bare r))
+                                   || (nm `elem` postfix r)
+      dotCalled = case refs of
+                    Nothing => \_ => True
+                    Just r  => \nm => nm `elem` postfix r
       importsOf = importPkgsOf classes
       comps     = sccsOf pkgs importsOf
-  in concatMap (renderScc ar fi keep classes allBins importsOf) comps
+      modules   = concatMap (renderScc ar fi keep dotCalled classes allBins importsOf) comps
+      -- A requested class is importable by its own name as well (`import Java.Util.ArrayList`):
+      -- a stub that re-exports its package module. Skipped if a package module has that path.
+      -- A class whose name is escaped (`Integer_`) is importable by its Java name too: a
+      -- reserved name is fine as part of a module name, so `import Java.Lang.Integer` works.
+      taken     = map fst modules
+      classStubs : ClassInfo -> List (String, String)
+      classStubs ci =
+        let pkg   = packageOf (binary ci)
+            plain = sanitizeType (snd (splitBinary (binary ci)))
+            names = nub (simpleType (binary ci) :: (if plain `elem` reservedTypeNames then [plain] else []))
+            stub : String -> Maybe (String, String)
+            stub  = \name =>
+                      let path = modulePath pkg ++ "/" ++ name ++ ".idr" in
+                      if path `elem` taken
+                        then Nothing
+                        else Just (path, joinBy "\n\n"
+                                           [genHeader, "module " ++ moduleName pkg ++ "." ++ name,
+                                            "import public " ++ moduleName pkg] ++ "\n")
+        in if pkg == "" then [] else mapMaybe stub names
+  in modules ++ concatMap classStubs classes
 
 --------------------------------------------------------------------------------
 -- Catalog (`--jvm-ffi-list`): the full callable surface of the requested classes as
@@ -1155,10 +1356,14 @@ parseMemberLine bin line = case splitOn '|' line of
           retOf  = if name == "<init>" then JRef False bin else r
           -- trailing nullable-return field (1 = the reflected @Nullable was present); a
           -- ctor never returns null. Older 6-field dumps (no field) default to not-null.
-          nul    = name /= "<init>" && rest == ["1"]
-      in Just (MkMember name kindOf ps retOf (th == "1") sig nul)
+          nul    = name /= "<init>" && (case rest of ("1" :: _) => True; _ => False)
+          -- an inherited method's line names its declaring supertype after the nullable field
+          from   = case rest of (_ :: owner :: _) => owner; _ => ""
+          -- then whether it is annotated as pure
+          pur    = case rest of (_ :: _ :: "1" :: _) => True; _ => False
+      in Just (MkMember name kindOf ps retOf (th == "1") sig nul from pur False)
   ["F", name, desc, st] => case parseType (unpack desc) of
-    Just (t, _) => Just (MkMember name (FieldGet (st == "1")) [] t False "" False)
+    Just (t, _) => Just (MkMember name (FieldGet (st == "1")) [] t False "" False "" False False)
     Nothing     => Nothing
   _ => Nothing
 
@@ -1196,11 +1401,12 @@ parseDump dump = case filter (/= "") (splitOn '\n' dump) of
   []           => Left "empty reflector output"
   (hdr :: rest) => case splitOn '|' hdr of
     ("ERR" :: msg)       => Left (joinBy "|" msg)
-    ["C", bin, flg, tps] => let superPairs = mapMaybe parseSuperLine rest in
+    ("C" :: bin :: flg :: tps :: more) => let superPairs = mapMaybe parseSuperLine rest in
                             Right (MkClass bin (flg == "1")
                                     (mapMaybe (parseMemberLine bin) rest)
                                     (map fst superPairs)
                                     superPairs
                                     (mapMaybe parseSamLine rest)
-                                    (if tps == "" then [] else splitOn ',' tps))
+                                    (if tps == "" then [] else splitOn ',' tps)
+                                    (more == ["1"]))
     _                    => Left ("unexpected reflector header: " ++ hdr)

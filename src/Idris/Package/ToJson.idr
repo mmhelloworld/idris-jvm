@@ -83,7 +83,8 @@ namespace Package
             preclean
             postclean
             jvmimports
-            jvmclasspath) =
+            jvmclasspath
+            jvmpure) =
     let optionalFields = catMaybes $
           [ "version"     ~~= version
           , "langversion" ~~= langversion
@@ -110,6 +111,7 @@ namespace Package
           , "postclean"   ~~= snd <$> postclean
           , "jvmimports"  ~~= jvmimports
           , "jvmclasspath" ~~= jvmclasspath
+          , "jvmpure"     ~~= jvmpure
           ]
         fields =
           [ "name"    ~= name

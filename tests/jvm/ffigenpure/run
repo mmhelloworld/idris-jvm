@@ -1,0 +1,59 @@
+rm -rf build classes calc.jar compile.txt list.txt lang.txt
+
+mkdir -p classes
+javac -d classes Calc.java
+jar cf calc.jar -C classes .
+
+$1 --no-banner --no-color --console-width 0 \
+   --jvm-classpath "$PWD/calc.jar" \
+   --jvm-ffi-pure com/example/Calc.version \
+   -o ffigenpure Main.idr > compile.txt 2>&1 || cat compile.txt
+
+# java/lang ends up in an umbrella module with the packages it refers to, so look in all of them.
+LANG_GEN=lang.txt
+find build/jvm-ffi/src -name '*.idr' -exec cat {} + > $LANG_GEN 2>/dev/null
+CALC_GEN=build/jvm-ffi/src/Com/Example.idr
+
+# 1. A method of an immutable JDK class: a plain foreign function, no io in either type.
+if grep -qE '^ *prim__[sS]ubstring[0-9]* : String -> Int -> Int -> String$' $LANG_GEN 2>/dev/null \
+   && grep -qE '^ *\(\.substring\) : String -> Int -> Int -> String$' $LANG_GEN 2>/dev/null \
+   && grep -qE '^ *parseInt : String -> Int$' $LANG_GEN 2>/dev/null; then
+  echo "Pure: String.substring and Integer.parseInt are plain functions"
+else
+  echo "Pure: String.substring NOT PURE"; grep -n 'substring' $LANG_GEN
+fi
+
+# 2. Annotations decide for a project class; a mutable argument keeps the method an action.
+if grep -qE '^  twice : Int -> Int$' $CALC_GEN 2>/dev/null \
+   && grep -qE '^  label : String -> Int -> String$' $CALC_GEN 2>/dev/null \
+   && grep -qE '^  sizeOf : .*HasIO io.* -> io Int$' $CALC_GEN 2>/dev/null \
+   && grep -qE '^  nextCall : \(HasIO io\) => io Int$' $CALC_GEN 2>/dev/null; then
+  echo "Annotated: twice and label pure, sizeOf and nextCall actions"
+else
+  echo "Annotated: WRONG"; grep -nE '^  [a-zA-Z]+ :' $CALC_GEN
+fi
+
+# 3. A member named by --jvm-ffi-pure, without arguments: run once.
+if grep -qE '^  version : String$' $CALC_GEN 2>/dev/null \
+   && grep -qF 'version = unsafePerformIO (primIO prim__version)' $CALC_GEN 2>/dev/null; then
+  echo "Forced: Calc.version : String"
+else
+  echo "Forced: WRONG"; grep -n 'version' $CALC_GEN
+fi
+
+# 4. The catalog shows the same signatures.
+$1 --no-banner --no-color --console-width 0 \
+   --jvm-classpath "$PWD/calc.jar" \
+   --jvm-ffi-list com/example/Calc,java/lang/Integer > list.txt 2>&1
+if grep -qE '^  twice : Int -> Int$' list.txt \
+   && grep -qE '^  version : \(HasIO io\) => io String$' list.txt \
+   && grep -qE '^  getInteger : .* -> io ' list.txt; then
+  echo "Catalog: pure signatures listed; Integer.getInteger stays an action"
+else
+  echo "Catalog: WRONG"; cat list.txt
+fi
+
+# 5. Runtime.
+IDRIS2_JVM_CLASSPATH="$PWD/calc.jar" ./build/exec/ffigenpure${IDRIS_EXEC_EXT}
+
+rm -rf build classes calc.jar compile.txt list.txt lang.txt

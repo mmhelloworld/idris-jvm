@@ -190,6 +190,10 @@ should target this file (`CHANGELOG_NEXT`).
   receiver, as in `xs.size`, `xs.add "fig"` and `xs.toString`. The class is
   chosen by the type of the receiver.
 
+* The compiler warns when a module in the source directory has the same name
+  as a generated bindings module, such as an old `Java/Util.idr`. That file is
+  used instead of the generated one and may lack members.
+
 * Options in `JAVA_OPTS` now take effect when they repeat one that the launcher
   of a compiled program, or of the compiler, sets itself: the stack size, the
   heap sizes and the garbage collector, for example

@@ -9,12 +9,17 @@ installed compiler: it takes the compiler from Maven Central in the version of t
 of the project.
 
 .. code-block:: xml
+  :emphasize-lines: 2
+
+  <properties>
+    <idris.version>LATEST_VERSION</idris.version>
+  </properties>
 
   <dependencies>
     <dependency>
       <groupId>io.github.mmhelloworld</groupId>
       <artifactId>idris-jvm-runtime</artifactId>
-      <version>0.8.8</version>
+      <version>${idris.version}</version>
     </dependency>
   </dependencies>
 
@@ -34,6 +39,12 @@ of the project.
       </plugin>
     </plugins>
   </build>
+
+Replace ``LATEST_VERSION`` in the highlighted line with the latest release of Idris JVM:
+
+.. image:: https://img.shields.io/maven-central/v/io.github.mmhelloworld/idris-jvm-runtime?label=latest%20version
+  :target: https://central.sonatype.com/artifact/io.github.mmhelloworld/idris-jvm-runtime
+  :alt: The latest version of idris-jvm-runtime on Maven Central
 
 With a package file in the project root:
 
